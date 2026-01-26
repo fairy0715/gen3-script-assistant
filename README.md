@@ -1,0 +1,50 @@
+# gen3-script-assistant
+
+ポケモン第三世代 (RSEm/FRLG) 用のスクリプトを快適に作成するための VS Code 拡張機能です  
+命令補完、ホバー説明、シンタックスハイライトなど、スクリプト制作を効率化する機能をまとめて提供します  
+[gen3-script-compiler](https://github.com/fairy0715/gen3-script-compiler) との併用を想定しています
+
+## 機能
+
+### 🔹 CSV ベースの命令管理
+
+- 命令名・説明・ホバー内容をすべてCSVから読み込む  
+- ユーザー側で自由に命令を追加・編集可能
+
+### 🔹 補完機能
+
+- 命令の簡単な説明を補完候補に表示
+- `text` と入力しても `#Text` を補完
+
+### 🔹 ホバー表示
+
+- 命令の詳細な説明を表示
+
+### 🔹 ハイライト
+
+- 命令、引数、コメントをそれぞれハイライト
+
+## 要件
+
+[gen3-script-compiler](https://github.com/fairy0715/gen3-script-compiler) などから命令の CSV を用意する必要があります  
+
+## 設定
+
+使用前に拡張機能の設定から CSV ファイルのパスを指定してください  
+
+例: `"C:\Users\user\gen3-script-compiler\data\commands.csv"`  
+
+指定するとキャッシュ用の JSON ファイルを生成します  
+反映されない場合は、コマンドパレットから `gen3script.reloadCSV` を実行してください
+
+## 使い方
+
+文法は [sample.g3s](/sample.g3s) を確認してください
+
+## 実装予定
+
+- 特になし
+
+## ライセンス
+
+このプロジェクトは MIT ライセンスのもとで公開されています

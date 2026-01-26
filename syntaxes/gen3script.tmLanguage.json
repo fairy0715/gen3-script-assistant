@@ -1,0 +1,17 @@
+{
+  "scopeName": "source.gen3script",
+  "patterns": [
+    {
+      "name": "comment.line.double-slash.gen3script",
+      "match": "//.*$"
+    },
+    {
+      "name": "entity.name.label.gen3script",
+      "match": "(?i)@[A-Za-z_][A-Za-z0-9_]*"
+    },
+    {
+      "name": "constant.numeric.hex.gen3script",
+      "match": "\\b(?:0[xX][0-9A-Fa-f]+|[0-9A-Fa-f]+)\\b"
+    }
+  ]
+}

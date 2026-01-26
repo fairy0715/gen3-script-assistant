@@ -1,0 +1,100 @@
+{
+  "name": "gen3-script-assistant",
+  "publisher": "fairy",
+  "displayName": "Gen3 Script Assistant",
+  "description": "Editing tools and syntax support for Gen3 Script.",
+  "icon": "images/icon.png",
+  "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/fairy0715/gen3-script-assistant.git"
+  },
+  "engines": {
+    "vscode": "^1.107.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:gen3script",
+    "onCommand:gen3script.reloadCSV"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "Gen3 Script",
+      "properties": {
+        "gen3script.commandsCsvPath": {
+          "type": "string",
+          "default": "example/commands.csv",
+          "description": "Path to commands.csv",
+          "scope": "application"
+        }
+      }
+    },
+    "semanticTokenColors": {},
+    "semanticTokenTypes": [
+      {
+        "id": "g3sCommand",
+        "description": "Gen3 Script command token",
+        "superType": "function"
+      },
+      {
+        "id": "g3sString",
+        "description": "Gen3 Script block string",
+        "superType": "string"
+      }
+    ],
+    "languages": [
+      {
+        "id": "gen3script",
+        "aliases": [
+          "Gen3 Script"
+        ],
+        "extensions": [
+          ".g3s"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "gen3script",
+        "scopeName": "source.gen3script",
+        "path": "./syntaxes/gen3script.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "gen3script.reloadCSV",
+        "title": "Gen3 Script: Reload CSV Commands (Force CSV → JSON)"
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run package",
+    "compile": "npm run check-types && npm run lint && node esbuild.js",
+    "watch": "npm-run-all -p watch:*",
+    "watch:esbuild": "node esbuild.js --watch",
+    "watch:tsc": "tsc --noEmit --watch --project tsconfig.json",
+    "package": "npm run check-types && npm run lint && node esbuild.js --production",
+    "compile-tests": "tsc -p . --outDir out",
+    "watch-tests": "tsc -p . -w --outDir out",
+    "pretest": "npm run compile-tests && npm run compile && npm run lint",
+    "check-types": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vscode-test"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.107.0",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "22.x",
+    "typescript-eslint": "^8.48.1",
+    "eslint": "^9.39.1",
+    "esbuild": "^0.27.1",
+    "npm-run-all": "^4.1.5",
+    "typescript": "^5.9.3",
+    "@vscode/test-cli": "^0.0.12",
+    "@vscode/test-electron": "^2.5.2"
+  }
+}

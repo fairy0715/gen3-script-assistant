@@ -1,0 +1,38 @@
+# ============================
+# Development-only files
+# ============================
+.vscode/
+.vscode-test/
+src/
+test/
+*.ts
+*.map
+tsconfig.json
+esbuild.js
+eslint.config.mjs
+.vscode-test.mjs
+vsc-extension-quickstart.md
+Show-Tree.ps1
+
+# ============================
+# Node / build artifacts
+# ============================
+node_modules/
+out/
+*.tsbuildinfo
+
+# ============================
+# Git / metadata
+# ============================
+.git/
+.gitignore
+
+# ============================
+# Package files
+# ============================
+*.vsix
+
+# ============================
+# Misc
+# ============================
+*.log

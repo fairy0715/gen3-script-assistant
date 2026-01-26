@@ -1,0 +1,48 @@
+# ============================
+# Node / VS Code extension
+# ============================
+node_modules/
+dist/
+out/
+*.vsix
+
+# ============================
+# Build / Cache / Logs
+# ============================
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+debug.log
+
+# esbuild cache (念のため)
+.esbuild/
+
+# ============================
+# OS / Editor files
+# ============================
+.DS_Store
+Thumbs.db
+
+# VS Code workspace settings（個人環境依存）
+.vscode/
+
+# VS Code extension test environment
+.vscode-test/
+
+# ============================
+# Generated / Temporary files
+# ============================
+# 拡張が生成する JSON キャッシュ
+commands.json
+*.cache
+.cache/
+
+# PowerShell の一時ファイル
+*.ps1.tmp
+*.ps1
+
+vsc-extension-quickstart.md
+
+# メモ
+*.txt
