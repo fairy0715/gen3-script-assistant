@@ -12,7 +12,6 @@ esbuild.js
 eslint.config.mjs
 .vscode-test.mjs
 vsc-extension-quickstart.md
-Show-Tree.ps1
 
 # ============================
 # Node / build artifacts
