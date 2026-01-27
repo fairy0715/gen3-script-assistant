@@ -28,16 +28,23 @@
 
 [gen3-script-compiler](https://github.com/fairy0715/gen3-script-compiler) などから命令の CSV を用意する必要があります  
 
-## 設定
+## 使い方
+
+### インストール
+
+[Release](https://github.com/fairy0715/gen3-script-assistant/releases) から .vsix ファイルをダウンロードする  
+その後、VS Code のコマンドパレット (Ctrl+Shift+P) で `Extensions: Install from VSIX…` を選択してインストールする
+
+### 設定
 
 使用前に拡張機能の設定から CSV ファイルのパスを指定してください  
+キャッシュ用の JSON ファイルを生成します
 
-例: `"C:\Users\user\gen3-script-compiler\data\commands.csv"`  
-
-指定するとキャッシュ用の JSON ファイルを生成します  
+例: `"C:\Users\user\gen3-script-compiler\data\commands.csv"`
+  
 反映されない場合は、コマンドパレットから `gen3script.reloadCSV` を実行してください
 
-## 使い方
+### スクリプトの書き方
 
 文法は [sample.g3s](/sample.g3s) を確認してください
 
