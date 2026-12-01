@@ -720,6 +720,62 @@ async function buildTokens(
 }
 
 // ===============================
+// 診断（#Text / #Braille ブロック内の行の途中の //）
+// ===============================
+// コンパイラはブロック内では「行頭 (空白を除く) が // の行」だけをコメントにし、
+// 行の途中の // は文字 "/" として出力する。コメントのつもりで書いた場合に気づけるよう警告する。
+function findInlineSlashesInBlocks(document: vscode.TextDocument): vscode.Diagnostic[] {
+    const diags: vscode.Diagnostic[] = [];
+    let block: "text" | "braille" | "thumb" | null = null;
+
+    for (let i = 0; i < document.lineCount; i++) {
+        const raw = document.lineAt(i).text;
+        // ブロックの開始・終了の判定は、行末のコメントを除いて行う (コンパイラと同じ)
+        const directive = raw.split("//")[0].trim().toLowerCase();
+
+        if (block === "thumb") {
+            if (directive === "#endthumb") {
+                block = null;
+            }
+            continue;
+        }
+
+        if (block === "text" || block === "braille") {
+            if (directive === `#end${block}`) {
+                block = null;
+                continue;
+            }
+            // 行頭の // はコメントなので問題ない
+            if (/^\s*\/\//.test(raw)) {
+                continue;
+            }
+            const index = raw.indexOf("//");
+            if (index !== -1) {
+                diags.push(
+                    new vscode.Diagnostic(
+                        new vscode.Range(i, index, i, raw.length),
+                        `#${block === "text" ? "Text" : "Braille"} ブロック内では、行の途中の // はコメントになりません。` +
+                        `文字 "/" として出力されます (コメントにするには行頭に // を書いてください)`,
+                        vscode.DiagnosticSeverity.Warning
+                    )
+                );
+            }
+            continue;
+        }
+
+        if (directive === "#text") {
+            block = "text";
+        } else if (directive === "#braille") {
+            block = "braille";
+        } else if (/^#thumb(\s|$)/.test(directive)) {
+            block = "thumb";
+        }
+    }
+
+    return diags;
+}
+
+// ===============================
 // 診断（未定義ラベル検出）
 // ===============================
 async function validateDocument(document: vscode.TextDocument) {
@@ -813,6 +869,8 @@ async function validateDocument(document: vscode.TextDocument) {
             }
         }
     }
+
+    diags.push(...findInlineSlashesInBlocks(document));
 
     diagnostics.set(document.uri, diags);
 }
