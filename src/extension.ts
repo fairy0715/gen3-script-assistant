@@ -378,6 +378,12 @@ function registerBlockAutoClose() {
             await handleBlockAutoClose(editor, pos, "#EndBraille");
             return;
         }
+
+        // "#Thumb NoFF" のようにオプション付きでも閉じる
+        if (/^#?thumb(\s|\/\/|$)/.test(prevLineText)) {
+            await handleBlockAutoClose(editor, pos, "#EndThumb");
+            return;
+        }
     });
 }
 
@@ -608,6 +614,7 @@ async function buildTokens(
 
     let inText = false;
     let inBraille = false;
+    let inThumb = false;
 
     for (let line = 0; line < document.lineCount; line++) {
         const raw = document.lineAt(line).text;
@@ -615,6 +622,21 @@ async function buildTokens(
 
         // コメント開始位置
         const commentIndex = raw.indexOf("//");
+
+        // --- Thumb ブロック (中身はアセンブリなので g3s の命令として色付けしない) ---
+        const directive = (commentIndex === -1 ? raw : raw.slice(0, commentIndex)).trim();
+        if (inThumb) {
+            if (/^#endthumb$/i.test(directive)) {
+                builder.push(line, raw.indexOf("#"), directive.length, tokenTypeCommand, 0);
+                inThumb = false;
+            }
+            continue;
+        }
+        if (!inText && !inBraille && /^#thumb(\s|$)/i.test(directive)) {
+            builder.push(line, raw.indexOf("#"), directive.length, tokenTypeCommand, 0);
+            inThumb = true;
+            continue;
+        }
 
 
         // --- ブロック開始・終了の検出 ---
