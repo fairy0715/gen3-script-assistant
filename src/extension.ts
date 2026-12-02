@@ -639,45 +639,26 @@ async function buildTokens(
         }
 
 
-        // --- ブロック開始・終了の検出 ---
-        if (/^#text$/i.test(text)) {
-            builder.push(line, 0, raw.length, tokenTypeCommand, 0);
-            inText = true;
-            continue;
-        }
-        if (/^#endtext$/i.test(text)) {
-            builder.push(line, 0, raw.length, tokenTypeCommand, 0);
-            inText = false;
-            continue;
-        }
-
-        if (/^#braille$/i.test(text)) {
-            builder.push(line, 0, raw.length, tokenTypeCommand, 0);
-            inBraille = true;
-            continue;
-        }
-        if (/^#endbraille$/i.test(text)) {
-            builder.push(line, 0, raw.length, tokenTypeCommand, 0);
-            inBraille = false;
+        // --- ブロック開始・終了の検出 (行末のコメントを除いて判定する。コンパイラと同じ) ---
+        // ブロック内では、対応する終了命令だけがブロックを閉じる (それ以外の行は中身)
+        const name = directive.toLowerCase();
+        const isBoundary = inText ? name === "#endtext"
+            : inBraille ? name === "#endbraille"
+                : name === "#text" || name === "#braille";
+        if (isBoundary) {
+            builder.push(line, raw.indexOf("#"), directive.length, tokenTypeCommand, 0);
+            inText = name === "#text";
+            inBraille = name === "#braille";
             continue;
         }
 
-        // --- ブロック内なら行全体を string としてハイライト ---
+        // --- ブロック内 ---
+        // 空白を除いて行頭が // の行はコメント (トークンを付けず、文法定義のコメント色のまま)。
+        // それ以外は、行の途中の // や \/ も文字として出力されるので、行全体を string で塗り直す
         if (inText || inBraille) {
-            // コメントより後ろは無視
-            if (commentIndex !== -1) {
-                const len = commentIndex; // コメント開始位置まで
-                builder.push(line, 0, len, tokenTypeString, 0);
-                continue;
+            if (!/^\s*\/\//.test(raw)) {
+                builder.push(line, 0, raw.length, tokenTypeString, 0);
             }
-
-            builder.push(
-                line,
-                0,
-                raw.length,
-                tokenTypeString,
-                0
-            );
             continue;
         }
 
