@@ -724,6 +724,20 @@ async function buildTokens(
 // ===============================
 // コンパイラはブロック内では「行頭 (空白を除く) が // の行」だけをコメントにし、
 // 行の途中の // は文字 "/" として出力する。コメントのつもりで書いた場合に気づけるよう警告する。
+// \/ (エスケープした "/") を除いて、最初の // の位置を返す。見つからなければ -1
+function findUnescapedDoubleSlash(line: string): number {
+    for (let k = 0; k < line.length - 1; k++) {
+        if (line[k] === "\\" && line[k + 1] === "/") {
+            k++;
+            continue;
+        }
+        if (line[k] === "/" && line[k + 1] === "/") {
+            return k;
+        }
+    }
+    return -1;
+}
+
 function findInlineSlashesInBlocks(document: vscode.TextDocument): vscode.Diagnostic[] {
     const diags: vscode.Diagnostic[] = [];
     let block: "text" | "braille" | "thumb" | null = null;
@@ -749,7 +763,7 @@ function findInlineSlashesInBlocks(document: vscode.TextDocument): vscode.Diagno
             if (/^\s*\/\//.test(raw)) {
                 continue;
             }
-            const index = raw.indexOf("//");
+            const index = findUnescapedDoubleSlash(raw);
             if (index !== -1) {
                 diags.push(
                     new vscode.Diagnostic(
