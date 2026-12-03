@@ -7,6 +7,90 @@
 // 行の種類の判定とラベルの検査を、コンパイラ (gen3-script-compiler) と同じ規則で行う。
 // vscode を import しないので、src/test/core.test.ts から単体テストできる。
 
+// ===============================
+// debounce (キーごと)
+// ===============================
+
+/**
+ * 最後の呼び出しから delay ミリ秒たったら fn を呼ぶ。待ち時間はキーごとに別に数える
+ * (文書ごとにキーを分ければ、別の文書の呼び出しで取り消されない)
+ */
+export function debounceByKey<T>(fn: (value: T) => void, delay: number, keyOf: (value: T) => string) {
+    const timers = new Map<string, ReturnType<typeof setTimeout>>();
+    return (value: T) => {
+        const key = keyOf(value);
+        const timer = timers.get(key);
+        if (timer) {
+            clearTimeout(timer);
+        }
+        timers.set(key, setTimeout(() => {
+            timers.delete(key);
+            fn(value);
+        }, delay));
+    };
+}
+
+// ===============================
+// commands.csv
+// ===============================
+
+/** commands.csv の1行 (name, detail, hover, opcode, args など。列名はヘッダーの行に従う) */
+export type CommandDef = Record<string, string> & { name: string };
+
+/**
+ * commands.csv の中身を読む。
+ * - 先頭の BOM は無視する (メモ帳などで保存した UTF-8)
+ * - 空行と # で始まる行 (コメント) は飛ばす。命令名が # で始まる行は "#Static" のように引用符で囲む
+ * - "..." の中の , と "" (引用符そのもの) に対応する
+ */
+export function parseCommandsCsv(text: string): CommandDef[] {
+    const lines = text.replace(/^﻿/, "").split(/\r?\n/).filter(line => {
+        const trimmed = line.trim();
+        return trimmed !== "" && !trimmed.startsWith("#");
+    });
+    if (lines.length === 0) {
+        return [];
+    }
+
+    const splitRow = (line: string): string[] => {
+        const values: string[] = [];
+        let current = "";
+        let insideQuotes = false;
+        for (let i = 0; i < line.length; i++) {
+            const char = line[i];
+            if (char === '"' && insideQuotes && line[i + 1] === '"') {
+                current += '"';
+                i++;
+            } else if (char === '"') {
+                insideQuotes = !insideQuotes;
+            } else if (char === "," && !insideQuotes) {
+                values.push(current);
+                current = "";
+            } else {
+                current += char;
+            }
+        }
+        values.push(current);
+        return values;
+    };
+
+    const headers = splitRow(lines[0]).map(h => h.trim());
+    return lines.slice(1)
+        .map(line => {
+            const values = splitRow(line);
+            const row: Record<string, string> = {};
+            headers.forEach((h, i) => {
+                row[h] = values[i] ?? "";
+            });
+            return row as CommandDef;
+        })
+        .filter(row => row.name);
+}
+
+// ===============================
+// 行の種類
+// ===============================
+
 export type BlockKind = "text" | "braille" | "thumb";
 
 export interface Token {

@@ -26,9 +26,9 @@
       "properties": {
         "gen3script.commandsCsvPath": {
           "type": "string",
-          "default": "example/commands.csv",
-          "description": "Path to commands.csv",
-          "scope": "application"
+          "default": "",
+          "description": "gen3-script-compiler の data/commands.csv のパス (相対パスはワークスペースのフォルダが基準)。CSV を保存すると自動で読み込み直します",
+          "scope": "machine-overridable"
         }
       }
     },

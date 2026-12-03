@@ -4,7 +4,9 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
-import { parseLines, checkLabels, findCommandSpans, LineInfo, Severity } from './core';
+import {
+    parseLines, checkLabels, findCommandSpans, parseCommandsCsv, debounceByKey, CommandDef, LineInfo, Severity
+} from './core';
 
 // ===============================
 // Debug logger
@@ -16,7 +18,7 @@ function debug(...args: any[]) {
 // ===============================
 // グローバル状態
 // ===============================
-let cachedCommands: any[] = [];
+let cachedCommands: CommandDef[] = [];
 let cachedCommandNames: Set<string> | null = null;   // 命令名 (小文字)
 let lastCursorPos: vscode.Position | null = null;
 let diagnostics: vscode.DiagnosticCollection;
@@ -34,21 +36,9 @@ const tokenTypeString = 1;
 // semantic tokens refresh emitter
 let semanticTokensChangeEmitter: vscode.EventEmitter<void> | null = null;
 
-// JSON キャッシュファイルパス
-let jsonCachePath: string | null = null;
-
-// ===============================
-// JSON キャッシュパス取得
-// ===============================
-function getJsonCachePath(context: vscode.ExtensionContext): string {
-    if (!jsonCachePath) {
-        const base = context.globalStorageUri.fsPath;
-        fs.mkdirSync(base, { recursive: true });
-        jsonCachePath = path.join(base, "commands.json");
-        debug("jsonCachePath set to", jsonCachePath);
-    }
-    return jsonCachePath;
-}
+// commands.csv の変更の監視 (パスが変わるたびに作り直す)
+let csvWatcher: vscode.FileSystemWatcher | null = null;
+let csvReloadTimer: NodeJS.Timeout | null = null;
 
 // ===============================
 // キャッシュ系ユーティリティ
@@ -62,60 +52,106 @@ function refreshSemanticTokens() {
 }
 
 // ===============================
-// debounce utility
+// 文書ごとの debounce
 // ===============================
-function debounce<T extends (...args: any[]) => void>(fn: T, delay: number) {
-    let timer: NodeJS.Timeout | null = null;
-    return (...args: Parameters<T>) => {
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(() => fn(...args), delay);
-    };
+// 文書ごとに別のタイマーを使う (1つのタイマーを共有すると、2つの文書を続けて編集したときに
+// 先の文書の処理が取り消される)
+function debounceByDocument(fn: (doc: vscode.TextDocument) => void, delay: number) {
+    return debounceByKey(fn, delay, doc => doc.uri.toString());
 }
 
 // ===============================
-// CSV → JSON 再生成（唯一の入口）
+// commands.csv の読み込み
 // ===============================
-async function reloadCsv(
-    context: vscode.ExtensionContext,
-    showMessage = false
-): Promise<void> {
-    const config = vscode.workspace.getConfiguration("gen3script");
+// 起動時・設定の変更時・CSV の変更時に、CSV を直接読む
 
-    let csvPath = config.get<string>("commandsCsvPath") ?? "";
+/** 設定の commands.csv のパス。相対パスはワークスペース (最初のフォルダ) を基準にする。未設定なら "" */
+function getCsvPath(): string {
+    let csvPath = (vscode.workspace.getConfiguration("gen3script").get<string>("commandsCsvPath") ?? "")
+        .trim()
+        .replace(/^"(.*)"$/, "$1")   // ダブルクォーテーション除去
+        .trim();
+    if (csvPath && !path.isAbsolute(csvPath)) {
+        const folder = vscode.workspace.workspaceFolders?.[0];
+        if (folder) {
+            csvPath = path.join(folder.uri.fsPath, csvPath);
+        }
+    }
+    return csvPath;
+}
 
-    // ダブルクォーテーション除去
-    csvPath = csvPath.replace(/^"(.*)"$/, "$1").trim();
-
+/** CSV が変わったら読み込み直す (保存の途中で何度も呼ばれるので少し待つ) */
+function watchCsv(csvPath: string) {
+    csvWatcher?.dispose();
+    csvWatcher = null;
     if (!csvPath) {
-        vscode.window.showWarningMessage("commands.csv のパスが設定されていません。");
         return;
     }
+    csvWatcher = vscode.workspace.createFileSystemWatcher(
+        new vscode.RelativePattern(vscode.Uri.file(path.dirname(csvPath)), path.basename(csvPath)));
+    const schedule = () => {
+        if (csvReloadTimer) {
+            clearTimeout(csvReloadTimer);
+        }
+        csvReloadTimer = setTimeout(() => {
+            csvReloadTimer = null;
+            void reloadCsv(false, false);
+        }, 300);
+    };
+    csvWatcher.onDidChange(schedule);
+    csvWatcher.onDidCreate(schedule);
+    csvWatcher.onDidDelete(schedule);
+}
 
-    if (!fs.existsSync(csvPath)) {
-        vscode.window.showErrorMessage(`commands.csv が見つかりません: ${csvPath}`);
+/**
+ * commands.csv を読み込み、補完・ホバー・色分けに反映する。
+ * showMessage: 読み込めたことを知らせる (コマンド・設定の変更から呼んだとき)
+ * rewatch:     CSV の監視を作り直す (パスが変わったかもしれないとき)
+ */
+async function reloadCsv(showMessage: boolean, rewatch = true): Promise<void> {
+    const csvPath = getCsvPath();
+    if (rewatch) {
+        watchCsv(csvPath);
+    }
+
+    if (!csvPath) {
+        setCommands([]);
+        const openSettings = "設定を開く";
+        void vscode.window.showWarningMessage(
+            "Gen3 Script: commands.csv のパスを設定してください (gen3-script-compiler の data/commands.csv)",
+            openSettings
+        ).then(choice => {
+            if (choice === openSettings) {
+                void vscode.commands.executeCommand("workbench.action.openSettings", "gen3script.commandsCsvPath");
+            }
+        });
         return;
     }
 
     try {
-        const jsonPath = getJsonCachePath(context);
-
-        console.time("[CSV→JSON] regenerate");
-        const commands = await convertCsvToJson(csvPath, jsonPath);
-        console.timeEnd("[CSV→JSON] regenerate");
-
-        cachedCommands = commands;
-        clearCommandNameCache();
-        refreshSemanticTokens();
-
-        const msg = "commands.csv を読み込み、JSON を再生成しました。";
-        debug(msg);
-        if (showMessage) {
-            vscode.window.showInformationMessage(msg);
-        }
+        setCommands(parseCommandsCsv(await fs.promises.readFile(csvPath, "utf8")));
     } catch (e) {
-        vscode.window.showErrorMessage("CSV の読み込みに失敗しました。");
+        setCommands([]);
         debug("reloadCsv ERROR:", e);
+        void vscode.window.showErrorMessage(`Gen3 Script: commands.csv を読み込めません: ${csvPath}`);
+        return;
     }
+
+    debug("commands.csv loaded:", cachedCommands.length);
+    if (showMessage) {
+        void vscode.window.showInformationMessage(`commands.csv を読み込みました (${cachedCommands.length} 件)`);
+    }
+}
+
+function setCommands(commands: CommandDef[]) {
+    cachedCommands = commands;
+    clearCommandNameCache();
+    refreshSemanticTokens();
+}
+
+/** 読み込み済みの命令の一覧 */
+function getCommands(): CommandDef[] {
+    return cachedCommands;
 }
 
 // ===============================
@@ -132,7 +168,7 @@ export async function activate(context: vscode.ExtensionContext) {
         vscode.commands.registerCommand(
             "gen3script.reloadCSV",
             async () => {
-                await reloadCsv(context, true);
+                await reloadCsv(true);
             }
         )
     );
@@ -146,31 +182,13 @@ export async function activate(context: vscode.ExtensionContext) {
     registerEditorEvents();
     registerConfigWatcher(context);
 
-    // 事前ウォームアップ（JSON → commands → regex）
-    try {
-        debug("preload: starting loadCommands()");
-        const commands = await loadCommands(context);
-        debug("preload: loadCommands() done, count =", commands.length);
+    // commands.csv を読み込む (未設定ならパスの設定を促す)
+    await reloadCsv(false);
 
-        if (commands.length > 0) {
-            getCommandNames(commands);
-            refreshSemanticTokens();
-        } else {
-            debug("preload: no commands loaded");
-        }
-    } catch (e) {
-        debug("preload ERROR:", e);
-    }
-
-    // --- activate 時点で既に開かれている gen3script ファイルも診断する ---
+    // activate 時点で既に開かれている gen3script ファイルも診断する
     for (const editor of vscode.window.visibleTextEditors) {
         if (editor.document.languageId === "gen3script") {
-            debug("activate: validating already-open gen3script file");
-            // デバウンス版で初回診断
-            const debouncedValidate = debounce(async (doc: vscode.TextDocument) => {
-                await validateDocument(doc);
-            }, 200);
-            debouncedValidate(editor.document);
+            await validateDocument(editor.document);
         }
     }
 
@@ -184,9 +202,9 @@ function registerDiagnostics(context: vscode.ExtensionContext) {
     diagnostics = vscode.languages.createDiagnosticCollection("gen3script");
     context.subscriptions.push(diagnostics);
 
-    // デバウンス版 validateDocument（200ms）
-    const debouncedValidate = debounce(async (doc: vscode.TextDocument) => {
-        await validateDocument(doc);
+    // デバウンス版 validateDocument（200ms。文書ごと）
+    const debouncedValidate = debounceByDocument(doc => {
+        void validateDocument(doc);
     }, 200);
 
     vscode.workspace.onDidChangeTextDocument(event => {
@@ -206,9 +224,7 @@ function registerCompletionProvider(context: vscode.ExtensionContext) {
                 async provideCompletionItems(document, position) {
                     debug("CompletionProvider called for", document.uri.toString());
 
-                    console.time("[COMP] loadCommands");
-                    const commands = await loadCommands(context);
-                    console.timeEnd("[COMP] loadCommands");
+                    const commands = getCommands();
 
                     const lineText = document.lineAt(position).text;
                     const prefix = lineText.slice(0, position.character);
@@ -269,9 +285,7 @@ function registerHoverProvider(context: vscode.ExtensionContext) {
             async provideHover(document, position) {
                 debug("HoverProvider called for", document.uri.toString());
 
-                console.time("[HOVER] loadCommands");
-                const commands = await loadCommands(context);
-                console.timeEnd("[HOVER] loadCommands");
+                const commands = getCommands();
 
                 const line = document.lineAt(position).text;
 
@@ -447,116 +461,8 @@ function registerEditorEvents() {
 function registerConfigWatcher(context: vscode.ExtensionContext) {
     vscode.workspace.onDidChangeConfiguration(async (event) => {
         if (!event.affectsConfiguration("gen3script.commandsCsvPath")) return;
-        await reloadCsv(context, true);
+        await reloadCsv(true);
     });
-}
-
-// ===============================
-// CSV → JSON 変換（CSV は読み取り専用）
-// ===============================
-async function convertCsvToJson(csvPath: string, jsonPath: string): Promise<any[]> {
-    debug("convertCsvToJson: reading", csvPath);
-
-    console.time("[CSV] read");
-    const csv = await fs.promises.readFile(csvPath, "utf8");
-    console.timeEnd("[CSV] read");
-
-    console.time("[CSV] parse");
-
-    const lines = csv.split(/\r?\n/).filter(line => {
-        const trimmed = line.trim();
-        return trimmed !== "" && !trimmed.startsWith("#");
-    });
-
-    if (lines.length === 0) {
-        console.timeEnd("[CSV] parse");
-        debug("convertCsvToJson: empty file");
-        await fs.promises.writeFile(jsonPath, "[]", "utf8");
-        return [];
-    }
-
-    const headers = lines[0].split(",");
-
-    const commands = lines.slice(1).map(line => {
-        const values: string[] = [];
-        let current = "";
-        let insideQuotes = false;
-
-        for (let i = 0; i < line.length; i++) {
-            const char = line[i];
-
-            if (char === '"' && line[i + 1] === '"') {
-                current += '"';
-                i++;
-            } else if (char === '"') {
-                insideQuotes = !insideQuotes;
-            } else if (char === "," && !insideQuotes) {
-                values.push(current);
-                current = "";
-            } else {
-                current += char;
-            }
-        }
-        values.push(current);
-
-        const obj: Record<string, string> = {};
-        headers.forEach((h, i) => {
-            obj[h] = values[i] ?? "";
-        });
-
-        return obj;
-    });
-
-    console.timeEnd("[CSV] parse");
-
-    debug("convertCsvToJson: parsed", commands.length, "commands, writing JSON", jsonPath);
-    await fs.promises.writeFile(jsonPath, JSON.stringify(commands, null, 2), "utf8");
-
-    return commands;
-}
-
-// ===============================
-// JSON からコマンド一覧を読み込む（高レベル）
-// ===============================
-async function loadCommands(context: vscode.ExtensionContext): Promise<any[]> {
-    if (cachedCommands.length > 0) {
-        debug("loadCommands: return cached, count =", cachedCommands.length);
-        return cachedCommands;
-    }
-
-    const jsonPath = getJsonCachePath(context);
-
-    if (!fs.existsSync(jsonPath)) {
-        debug("loadCommands: JSON not found at", jsonPath, ", returning empty");
-        return [];
-    }
-
-    try {
-        debug("loadCommands: reading JSON", jsonPath);
-        console.time("[JSON] read");
-        const json = await fs.promises.readFile(jsonPath, "utf8");
-        console.timeEnd("[JSON] read");
-
-        const parsed = JSON.parse(json);
-
-        // JSONが配列であり、かつ要素が含まれているかチェック
-        if (!Array.isArray(parsed)) {
-            debug("loadCommands: JSON is not an array, parsed type =", typeof parsed);
-            return [];
-        }
-
-        if (parsed.length === 0) {
-            debug("loadCommands: JSON array is empty");
-            return [];
-        }
-
-        cachedCommands = parsed;
-        debug("loadCommands: JSON parsed successfully, count =", cachedCommands.length);
-        return cachedCommands;
-    } catch (e) {
-        debug("loadCommands: JSON read/parse error", e);
-        return [];
-    }
 }
 
 // ===============================
@@ -593,9 +499,7 @@ async function buildTokens(
 ) {
     debug("buildTokens() start for", document.uri.toString());
 
-    console.time("[TOKENS] loadCommands");
-    const commands = await loadCommands(context);
-    console.timeEnd("[TOKENS] loadCommands");
+    const commands = getCommands();
 
     console.time("[TOKENS] buildTokens loop");
     const builder = new vscode.SemanticTokensBuilder(legend);
@@ -907,4 +811,10 @@ async function handleBlockAutoClose(
 // ===============================
 export function deactivate() {
     debug("deactivate()");
+    csvWatcher?.dispose();
+    csvWatcher = null;
+    if (csvReloadTimer) {
+        clearTimeout(csvReloadTimer);
+        csvReloadTimer = null;
+    }
 }

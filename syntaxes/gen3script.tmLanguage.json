@@ -6,12 +6,20 @@
       "match": "//.*$"
     },
     {
+      "comment": "#Raw の引数は 0x を付けない16進なので、行全体を数値として扱う",
+      "match": "(?i)^(\\s*#raw)((?:\\s+[0-9a-f]+)*)",
+      "captures": {
+        "2": { "name": "constant.numeric.hex.gen3script" }
+      }
+    },
+    {
       "name": "entity.name.label.gen3script",
       "match": "(?i)@[A-Za-z_][A-Za-z0-9_]*"
     },
     {
+      "comment": "0x 付きの16進と10進だけ (End・Face などの英単語を数値にしない)",
       "name": "constant.numeric.hex.gen3script",
-      "match": "\\b(?:0[xX][0-9A-Fa-f]+|[0-9A-Fa-f]+)\\b"
+      "match": "\\b(?:0[xX][0-9A-Fa-f]+|[0-9]+)\\b"
     }
   ]
 }

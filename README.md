@@ -47,12 +47,13 @@
 
 ### 設定
 
-使用前に拡張機能の設定から CSV ファイルのパスを指定してください  
-キャッシュ用の JSON ファイルを生成します
+使用前に拡張機能の設定 `gen3script.commandsCsvPath` で、gen3-script-compiler の `data/commands.csv` のパスを指定してください  
+未設定のまま .g3s を開くと、設定を開くボタン付きの案内が出ます
 
-例: `"C:\Users\user\gen3-script-compiler\data\commands.csv"`
-  
-反映されない場合は、コマンドパレットから `gen3script.reloadCSV` を実行してください
+例: `C:\Users\user\gen3-script-compiler\data\commands.csv`
+
+- 相対パスは、開いているワークスペースのフォルダが基準になります (ワークスペースの設定にも書けます)
+- CSV を保存すると自動で読み込み直します。手動で読み込み直すときは、コマンドパレットから `gen3script.reloadCSV` を実行してください
 
 ### スクリプトの書き方
 
