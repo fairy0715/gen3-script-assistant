@@ -4,6 +4,7 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
+import { parseLines, checkLabels, findCommandSpans, LineInfo, Severity } from './core';
 
 // ===============================
 // Debug logger
@@ -16,7 +17,7 @@ function debug(...args: any[]) {
 // グローバル状態
 // ===============================
 let cachedCommands: any[] = [];
-let cachedRegexList: { name: string; regex: RegExp; prefix: string }[] | null = null;
+let cachedCommandNames: Set<string> | null = null;   // 命令名 (小文字)
 let lastCursorPos: vscode.Position | null = null;
 let diagnostics: vscode.DiagnosticCollection;
 
@@ -52,8 +53,8 @@ function getJsonCachePath(context: vscode.ExtensionContext): string {
 // ===============================
 // キャッシュ系ユーティリティ
 // ===============================
-function clearRegexCache() {
-    cachedRegexList = null;
+function clearCommandNameCache() {
+    cachedCommandNames = null;
 }
 
 function refreshSemanticTokens() {
@@ -103,7 +104,7 @@ async function reloadCsv(
         console.timeEnd("[CSV→JSON] regenerate");
 
         cachedCommands = commands;
-        clearRegexCache();
+        clearCommandNameCache();
         refreshSemanticTokens();
 
         const msg = "commands.csv を読み込み、JSON を再生成しました。";
@@ -152,11 +153,7 @@ export async function activate(context: vscode.ExtensionContext) {
         debug("preload: loadCommands() done, count =", commands.length);
 
         if (commands.length > 0) {
-            debug("preload: building regex list");
-            console.time("[REGEX] preload build");
-            await getRegexList(commands);
-            console.timeEnd("[REGEX] preload build");
-            debug("preload: getRegexList() done");
+            getCommandNames(commands);
             refreshSemanticTokens();
         } else {
             debug("preload: no commands loaded");
@@ -396,7 +393,7 @@ function registerEditorEvents() {
 
         // gen3script ファイルを開いた時点で、キャッシュクリアを試みる
         // （JSON が再生成されている可能性があるため）
-        clearRegexCache();
+        clearCommandNameCache();
 
         let tries = 0;
         const maxTries = 60; // 5ms × 60 = 300ms
@@ -427,7 +424,7 @@ function registerEditorEvents() {
         if (editor.document.languageId === "gen3script") {
             debug("onDidChangeActiveTextEditor: scheduling fire()");
             // キャッシュをクリアして再読み込みを強制
-            clearRegexCache();
+            clearCommandNameCache();
             setTimeout(() => {
                 debug("onDidChangeActiveTextEditor: fire()");
                 refreshSemanticTokens();
@@ -439,7 +436,7 @@ function registerEditorEvents() {
     const active = vscode.window.activeTextEditor;
     if (active && active.document.languageId === "gen3script") {
         debug("activate: active editor is gen3script → delayed fire()");
-        clearRegexCache();
+        clearCommandNameCache();
         setTimeout(() => {
             debug("activate: delayed forced fire()");
             refreshSemanticTokens();
@@ -563,32 +560,27 @@ async function loadCommands(context: vscode.ExtensionContext): Promise<any[]> {
 }
 
 // ===============================
-// 正規表現キャッシュ（計測付き）
+// 命令名 (小文字) の一覧
 // ===============================
-async function getRegexList(commands: any[]) {
-    debug("getRegexList() called, cached?", !!cachedRegexList);
-
-    if (cachedRegexList) {
-        debug("getRegexList: return cached");
-        return cachedRegexList;
+function getCommandNames(commands: any[]): Set<string> {
+    if (cachedCommandNames) {
+        return cachedCommandNames;
     }
+    const names = new Set(commands.map(cmd => String(cmd.name).toLowerCase()));
+    // CSV を読み込む前 (空) はキャッシュしない
+    if (names.size > 0) {
+        cachedCommandNames = names;
+    }
+    return names;
+}
 
-    console.time("[REGEX] build");
-    cachedRegexList = commands
-        .slice()
-        .sort((a, b) => b.name.length - a.name.length) // 長い順に並べる
-        .map(cmd => {
-            const escaped = cmd.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-            return {
-                name: cmd.name,
-                regex: new RegExp(escaped, "gi"),
-                prefix: cmd.name.slice(0, 1)
-            };
-        });
-    console.timeEnd("[REGEX] build");
-
-    debug("getRegexList: built", cachedRegexList.length);
-    return cachedRegexList;
+/** 文書の行を core.parseLines で解析する */
+function parseDocument(document: vscode.TextDocument): LineInfo[] {
+    const lines: string[] = [];
+    for (let i = 0; i < document.lineCount; i++) {
+        lines.push(document.lineAt(i).text);
+    }
+    return parseLines(lines);
 }
 
 // ===============================
@@ -605,93 +597,29 @@ async function buildTokens(
     const commands = await loadCommands(context);
     console.timeEnd("[TOKENS] loadCommands");
 
-    console.time("[TOKENS] getRegexList");
-    const regexList = await getRegexList(commands);
-    console.timeEnd("[TOKENS] getRegexList");
-
     console.time("[TOKENS] buildTokens loop");
     const builder = new vscode.SemanticTokensBuilder(legend);
+    const infos = parseDocument(document);
 
-    let inText = false;
-    let inBraille = false;
-    let inThumb = false;
+    // 命令: 命令の行の先頭のトークン、ブロックの開始・終了の行
+    // (行頭の字下げを含めて行内の列で数えるので、字下げしても位置がずれない)
+    const spans = findCommandSpans(infos, getCommandNames(commands));
+    let next = 0;
 
-    for (let line = 0; line < document.lineCount; line++) {
-        const raw = document.lineAt(line).text;
-        const text = raw.trim();
-
-        // コメント開始位置
-        const commentIndex = raw.indexOf("//");
-
-        // --- Thumb ブロック (中身はアセンブリなので g3s の命令として色付けしない) ---
-        const directive = (commentIndex === -1 ? raw : raw.slice(0, commentIndex)).trim();
-        if (inThumb) {
-            if (/^#endthumb$/i.test(directive)) {
-                builder.push(line, raw.indexOf("#"), directive.length, tokenTypeCommand, 0);
-                inThumb = false;
-            }
-            continue;
+    infos.forEach((info, line) => {
+        while (next < spans.length && spans[next].line === line) {
+            builder.push(line, spans[next].start, spans[next].length, tokenTypeCommand, 0);
+            next++;
         }
-        if (!inText && !inBraille && /^#thumb(\s|$)/i.test(directive)) {
-            builder.push(line, raw.indexOf("#"), directive.length, tokenTypeCommand, 0);
-            inThumb = true;
-            continue;
-        }
-
-
-        // --- ブロック開始・終了の検出 (行末のコメントを除いて判定する。コンパイラと同じ) ---
-        // ブロック内では、対応する終了命令だけがブロックを閉じる (それ以外の行は中身)
-        const name = directive.toLowerCase();
-        const isBoundary = inText ? name === "#endtext"
-            : inBraille ? name === "#endbraille"
-                : name === "#text" || name === "#braille";
-        if (isBoundary) {
-            builder.push(line, raw.indexOf("#"), directive.length, tokenTypeCommand, 0);
-            inText = name === "#text";
-            inBraille = name === "#braille";
-            continue;
-        }
-
-        // --- ブロック内 ---
-        // 空白を除いて行頭が // の行はコメント (トークンを付けず、文法定義のコメント色のまま)。
-        // それ以外は、行の途中の // や \/ も文字として出力されるので、行全体を string で塗り直す
-        if (inText || inBraille) {
-            if (!/^\s*\/\//.test(raw)) {
-                builder.push(line, 0, raw.length, tokenTypeString, 0);
-            }
-            continue;
-        }
-
-        // コメント行は無視
-        if (text.trim().startsWith("//")) continue;
-
-        for (const entry of regexList) {
-            if (!text.includes(entry.prefix)) continue;
-
-            let match;
-            while ((match = entry.regex.exec(text)) !== null) {
-
-                // 追加：直前が @ ならラベル参照なので無視
-                const start = match.index;
-                if (start > 0 && text[start - 1] === "@") {
-                    continue;
-                }
-
-                // コメントより後ろは無視
-                if (commentIndex !== -1 && start >= commentIndex) {
-                    continue;
-                }
-
-                builder.push(
-                    line,
-                    start,
-                    entry.name.length,
-                    tokenTypeCommand,
-                    0
-                );
+        // #Text / #Braille ブロックの中身は、行の途中の // や \/ も文字として出力されるので、
+        // 行全体を string で塗り直す (行頭が // のコメント行はトークンを付けず、文法定義のコメント色のまま)
+        if (info.kind === "blockContent" && info.block !== "thumb") {
+            const length = document.lineAt(line).text.length;
+            if (length > 0) {
+                builder.push(line, 0, length, tokenTypeString, 0);
             }
         }
-    }
+    });
     console.timeEnd("[TOKENS] buildTokens loop");
 
     const tokens = builder.build();
@@ -926,91 +854,15 @@ async function validateDocument(document: vscode.TextDocument) {
 
     const diags: vscode.Diagnostic[] = [];
 
-    const labelDefs = new Set<string>();
-    const labelRefs: { name: string; line: number; start: number; end: number }[] = [];
-
-    for (let i = 0; i < document.lineCount; i++) {
-        const raw = document.lineAt(i).text;
-
-        // 行途中のコメントを除去
-        const codeOnly = raw.split("//")[0];
-        const text = codeOnly.trim();
-
-        // コメント行は完全に無視
-        if (text === "") continue;
-
-        // --- ラベル定義 (#org @xxx) ---
-        const defMatch = text.match(/^\s*#org\s+@([A-Za-z0-9_]+)/i);
-        if (defMatch) {
-            labelDefs.add(defMatch[1].toLowerCase());
-            continue;
-        }
-
-        // --- ラベル参照 (@xxx) をすべて検出 ---
-        // コメントを除去した codeOnly に対してのみ実行する
-        const refRegex = /@([A-Za-z0-9_]+)/g;
-        let match;
-        while ((match = refRegex.exec(codeOnly)) !== null) {
-            const label = match[1].toLowerCase();
-            const start = match.index;
-            const end = start + match[0].length;
-
-            labelRefs.push({
-                name: label,
-                line: i,
-                start,
-                end
-            });
-        }
-    }
-
-    // --- 未定義ラベルを警告表示する ---
-    for (const ref of labelRefs) {
-        if (!labelDefs.has(ref.name)) {
-            diags.push(
-                new vscode.Diagnostic(
-                    new vscode.Range(
-                        new vscode.Position(ref.line, ref.start),
-                        new vscode.Position(ref.line, ref.end)
-                    ),
-                    `ラベル @${ref.name} は定義されていません (#Org @${ref.name} が必要です)`,
-                    vscode.DiagnosticSeverity.Warning
-                )
-            );
-        }
-    }
-
-    // --- 未使用ラベルを information として表示 ---
-    for (const def of labelDefs) {
-        const isUsed = labelRefs.some(ref => ref.name === def);
-        if (!isUsed) {
-
-            // ラベル定義行を探す
-            for (let i = 0; i < document.lineCount; i++) {
-                const raw = document.lineAt(i).text;
-                const codeOnly = raw.split("//")[0];  // コメント除去
-
-                // コメント除去後の codeOnly に対してのみマッチさせる
-                const match = codeOnly.match(new RegExp(`@${def}\\b`, "i"));
-                if (match) {
-                    const start = match.index!;
-                    const end = start + match[0].length;
-
-                    // information の黄色い波線を @から始まるラベル部分にのみ表示
-                    diags.push(
-                        new vscode.Diagnostic(
-                            new vscode.Range(
-                                new vscode.Position(i, start),
-                                new vscode.Position(i, end)
-                            ),
-                            `ラベル @${def} は定義されていますが、どこからも参照されていません`,
-                            vscode.DiagnosticSeverity.Information
-                        )
-                    );
-                    break;
-                }
-            }
-        }
+    // ラベル (定義・参照・二重定義・名前の書き方)。ブロック外の命令の行だけを調べる
+    const severities: Record<Severity, vscode.DiagnosticSeverity> = {
+        error: vscode.DiagnosticSeverity.Error,
+        warning: vscode.DiagnosticSeverity.Warning,
+        information: vscode.DiagnosticSeverity.Information,
+    };
+    for (const p of checkLabels(parseDocument(document))) {
+        diags.push(new vscode.Diagnostic(
+            new vscode.Range(p.line, p.start, p.line, p.end), p.message, severities[p.severity]));
     }
 
     diags.push(...findInlineSlashesInBlocks(document));

@@ -24,6 +24,16 @@
 
 - 命令、引数、コメントをそれぞれハイライト
 
+### 🔹 診断
+
+- 未定義のラベル・使われていないラベル・ラベルの二重定義・使えないラベル名 (英数字と `_` 以外、数字始まり)
+- `#Text` / `#Braille` ブロック内の行の途中の `//`、16進の書き方の誤り (`{ABC}`・`\xZZ`・`#Raw GG` など)
+- 規則は gen3-script-compiler と同じです (ラベルは大文字と小文字を区別します)
+
+## 開発
+
+`npm run test:unit` で、行の解析とラベルの診断 (`src/core.ts`) の単体テストを実行します
+
 ## 要件
 
 [gen3-script-compiler](https://github.com/fairy0715/gen3-script-compiler) などから命令の CSV を用意する必要があります  
