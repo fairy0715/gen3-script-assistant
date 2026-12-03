@@ -1,0 +1,10 @@
+#Org @main
+    Wait 60
+Goto @nowhere
+#Text
+あい // う
+// メモ
+#EndText
+#Raw GG
+End
+

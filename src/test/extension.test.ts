@@ -1,15 +1,173 @@
+// 拡張機能の結合テスト (テスト用の VS Code で実際に動かす)
+// 実行: npm test (.vscode-test.mjs が src/test/fixtures を一時フォルダに写してワークスペースにする)
 import * as assert from 'assert';
-
-// You can import and use all API from the 'vscode' module
-// as well as import your extension to test it
+import * as fs from 'fs';
+import * as path from 'path';
 import * as vscode from 'vscode';
-// import * as myExtension from '../../extension';
 
-suite('Extension Test Suite', () => {
-	vscode.window.showInformationMessage('Start all tests.');
+const EXTENSION_ID = "fairy.gen3-script-assistant";
+const TOKEN_COMMAND = 0;
+const TOKEN_STRING = 1;
 
-	test('Sample test', () => {
-		assert.strictEqual(-1, [1, 2, 3].indexOf(5));
-		assert.strictEqual(-1, [1, 2, 3].indexOf(0));
-	});
+function workspaceDir(): string {
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    assert.ok(folder, "ワークスペースが開かれていません");
+    return folder.uri.fsPath;
+}
+
+function sleep(ms: number) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+/** ok になるまで get を繰り返す。時間切れなら最後の値を返す (呼び出し側の assert で失敗させる) */
+async function waitFor<T>(get: () => Thenable<T> | T, ok: (value: T) => boolean, timeout = 5000): Promise<T> {
+    const end = Date.now() + timeout;
+    let value = await get();
+    while (!ok(value) && Date.now() < end) {
+        await sleep(100);
+        value = await get();
+    }
+    return value;
+}
+
+async function setCsvPath(value: string) {
+    await vscode.workspace.getConfiguration("gen3script")
+        .update("commandsCsvPath", value, vscode.ConfigurationTarget.Workspace);
+}
+
+/** CSV から作られた補完候補の名前 */
+async function completionNames(doc: vscode.TextDocument): Promise<string[]> {
+    const list = await vscode.commands.executeCommand<vscode.CompletionList>(
+        "vscode.executeCompletionItemProvider", doc.uri, new vscode.Position(doc.lineCount - 1, 0));
+    return list.items
+        .filter(item => item.kind === vscode.CompletionItemKind.Function)
+        .map(item => typeof item.label === "string" ? item.label : item.label.label)
+        .sort();
+}
+
+/** セマンティックトークンを「行:列+長さ:種類」で返す */
+async function tokens(doc: vscode.TextDocument): Promise<string[]> {
+    const result = await vscode.commands.executeCommand<vscode.SemanticTokens | undefined>(
+        "vscode.provideDocumentSemanticTokens", doc.uri);
+    const out: string[] = [];
+    if (!result) {
+        return out;
+    }
+    let line = 0;
+    let start = 0;
+    for (let i = 0; i < result.data.length; i += 5) {
+        const deltaLine = result.data[i];
+        line += deltaLine;
+        start = deltaLine === 0 ? start + result.data[i + 1] : result.data[i + 1];
+        out.push(`${line}:${start}+${result.data[i + 2]}:${result.data[i + 3]}`);
+    }
+    return out;
+}
+
+function diagnosticsOf(doc: vscode.TextDocument): string[] {
+    return vscode.languages.getDiagnostics(doc.uri)
+        .map(d => `${d.range.start.line}:${vscode.DiagnosticSeverity[d.severity]}`)
+        .sort();
+}
+
+const ALL_COMMANDS = ["#EndText", "#Org", "#Raw", "#Text", "End", "Goto", "Wait"];
+
+suite('拡張機能 (テスト用の VS Code で動かす)', () => {
+    let sample: vscode.TextDocument;
+    let other: vscode.TextDocument;
+    let csvPath: string;
+    let csvOriginal: string;
+
+    suiteSetup(async () => {
+        csvPath = path.join(workspaceDir(), "commands.csv");
+        csvOriginal = fs.readFileSync(csvPath, "utf8");
+        sample = await vscode.workspace.openTextDocument(path.join(workspaceDir(), "sample.g3s"));
+        other = await vscode.workspace.openTextDocument(path.join(workspaceDir(), "other.g3s"));
+        await vscode.window.showTextDocument(sample);
+        await vscode.extensions.getExtension(EXTENSION_ID)!.activate();
+    });
+
+    suiteTeardown(async () => {
+        fs.writeFileSync(csvPath, csvOriginal);
+        await setCsvPath("");
+    });
+
+    test('.g3s は gen3script として開かれる', () => {
+        assert.strictEqual(sample.languageId, "gen3script");
+    });
+
+    test('パスが未設定のときは命令がない (色はブロックの開始・終了と中身だけ)', async () => {
+        assert.deepStrictEqual(await completionNames(sample), []);
+        assert.deepStrictEqual(await tokens(sample),
+            [`3:0+5:${TOKEN_COMMAND}`, `4:0+7:${TOKEN_STRING}`, `6:0+8:${TOKEN_COMMAND}`]);
+    });
+
+    test('相対パスを設定すると、ワークスペースを基準にすぐ読み込む (A1)', async () => {
+        await setCsvPath("commands.csv");
+        assert.deepStrictEqual(
+            await waitFor(() => completionNames(sample), names => names.length > 0), ALL_COMMANDS);
+    });
+
+    test('ホバーに CSV の説明を出す', async () => {
+        const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
+            "vscode.executeHoverProvider", sample.uri, new vscode.Position(1, 5));
+        const text = hovers.flatMap(h => h.contents)
+            .map(c => typeof c === "string" ? c : c.value).join("\n");
+        // CSV の \\n は「\ + 改行」(Markdown の行末の \ は改行) になる
+        assert.match(text, /\*\*Wait\*\* \[フレーム数\]\\\n指定したフレーム数だけ待つ/);
+    });
+
+    test('命令と #Text ブロックの中身に色を付ける (行頭が // の行は付けない)', async () => {
+        const expected = [
+            `0:0+4:${TOKEN_COMMAND}`,     // #Org
+            `1:4+4:${TOKEN_COMMAND}`,     // 字下げした Wait
+            `2:0+4:${TOKEN_COMMAND}`,     // Goto
+            `3:0+5:${TOKEN_COMMAND}`,     // #Text
+            `4:0+7:${TOKEN_STRING}`,      // あい // う
+            `6:0+8:${TOKEN_COMMAND}`,     // #EndText
+            `7:0+4:${TOKEN_COMMAND}`,     // #Raw
+            `8:0+3:${TOKEN_COMMAND}`,     // End
+        ];
+        assert.deepStrictEqual(await waitFor(() => tokens(sample), t => t.length === expected.length), expected);
+    });
+
+    test('診断: 使われていないラベル・未定義のラベル・ブロック内の //・16進の誤り', async () => {
+        // 最後の空行に空白を足して、編集時の診断を動かす
+        const edit = new vscode.WorkspaceEdit();
+        edit.insert(sample.uri, new vscode.Position(sample.lineCount - 1, 0), " ");
+        assert.ok(await vscode.workspace.applyEdit(edit));
+        assert.deepStrictEqual(
+            await waitFor(() => diagnosticsOf(sample), d => d.length >= 4),
+            ["0:Information", "2:Warning", "4:Warning", "7:Error"]);
+    });
+
+    test('CSV を保存すると自動で読み込み直す (A1)', async () => {
+        fs.appendFileSync(csvPath, "Foo,フー,\"**Foo**\",99,\r\n");
+        assert.deepStrictEqual(
+            await waitFor(() => completionNames(sample), names => names.includes("Foo")),
+            [...ALL_COMMANDS, "Foo"].sort());
+        fs.writeFileSync(csvPath, csvOriginal);
+        assert.deepStrictEqual(
+            await waitFor(() => completionNames(sample), names => !names.includes("Foo")), ALL_COMMANDS);
+    });
+
+    test('読み込めないパスでは命令がなくなる', async () => {
+        await setCsvPath("nothing.csv");
+        assert.deepStrictEqual(await waitFor(() => completionNames(sample), names => names.length === 0), []);
+        await setCsvPath("commands.csv");
+        assert.deepStrictEqual(
+            await waitFor(() => completionNames(sample), names => names.length > 0), ALL_COMMANDS);
+    });
+
+    test('2つの文書を続けて編集しても、両方の診断が更新される (A2)', async () => {
+        const edit = new vscode.WorkspaceEdit();
+        edit.insert(sample.uri, new vscode.Position(0, 0), "Goto @late1\n");
+        edit.insert(other.uri, new vscode.Position(0, 0), "Goto @late2\n");
+        assert.ok(await vscode.workspace.applyEdit(edit));
+
+        const messages = (doc: vscode.TextDocument) =>
+            vscode.languages.getDiagnostics(doc.uri).map(d => d.message).join("\n");
+        assert.match(await waitFor(() => messages(sample), m => m.includes("@late1")), /@late1/);
+        assert.match(await waitFor(() => messages(other), m => m.includes("@late2")), /@late2/);
+    });
 });
