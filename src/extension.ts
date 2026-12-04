@@ -205,11 +205,7 @@ function registerSemanticTokensProvider(context: vscode.ExtensionContext, store:
             onDidChangeSemanticTokens: store.onDidChange,
 
             async provideDocumentSemanticTokens(document) {
-                return buildTokens(document, legend, context, store);
-            },
-
-            async provideDocumentSemanticTokensEdits(document, previousResultId, previousTokens) {
-                return buildTokens(document, legend, context, store);
+                return buildTokens(document, legend, store);
             }
         },
         legend
@@ -290,7 +286,6 @@ function parseDocument(document: vscode.TextDocument): LineInfo[] {
 async function buildTokens(
     document: vscode.TextDocument,
     legend: vscode.SemanticTokensLegend,
-    context: vscode.ExtensionContext,
     store: CommandStore
 ) {
     const builder = new vscode.SemanticTokensBuilder(legend);
