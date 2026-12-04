@@ -2,22 +2,14 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 import * as vscode from 'vscode';
-import * as path from 'path';
-import * as fs from 'fs';
 import {
-    parseLines, checkLabels, checkThumb, findCommandSpans, parseCommandsCsv, debounceByKey, CommandDef, LineInfo, Severity
+    parseLines, checkLabels, checkThumb, findCommandSpans, debounceByKey, CommandDef, LineInfo, Severity
 } from './core';
-
-// ===============================
-// ログ (出力パネルの「Gen3 Script」)
-// ===============================
-let log: vscode.LogOutputChannel | null = null;
+import { CommandStore } from './commandStore';
 
 // ===============================
 // グローバル状態
 // ===============================
-let cachedCommands: CommandDef[] = [];
-let cachedCommandNames: Set<string> | null = null;   // 命令名 (小文字)
 let lastCursorPos: vscode.Position | null = null;
 let diagnostics: vscode.DiagnosticCollection;
 
@@ -31,24 +23,6 @@ const legend = new vscode.SemanticTokensLegend([
 const tokenTypeCommand = 0;
 const tokenTypeString = 1;
 
-// semantic tokens refresh emitter
-let semanticTokensChangeEmitter: vscode.EventEmitter<void> | null = null;
-
-// commands.csv の変更の監視 (パスが変わるたびに作り直す)
-let csvWatcher: vscode.FileSystemWatcher | null = null;
-let csvReloadTimer: NodeJS.Timeout | null = null;
-
-// ===============================
-// キャッシュ系ユーティリティ
-// ===============================
-function clearCommandNameCache() {
-    cachedCommandNames = null;
-}
-
-function refreshSemanticTokens() {
-    semanticTokensChangeEmitter?.fire();
-}
-
 // ===============================
 // 文書ごとの debounce
 // ===============================
@@ -59,129 +33,36 @@ function debounceByDocument(fn: (doc: vscode.TextDocument) => void, delay: numbe
 }
 
 // ===============================
-// commands.csv の読み込み
-// ===============================
-// 起動時・設定の変更時・CSV の変更時に、CSV を直接読む
-
-/** 設定の commands.csv のパス。相対パスはワークスペース (最初のフォルダ) を基準にする。未設定なら "" */
-function getCsvPath(): string {
-    let csvPath = (vscode.workspace.getConfiguration("gen3script").get<string>("commandsCsvPath") ?? "")
-        .trim()
-        .replace(/^"(.*)"$/, "$1")   // ダブルクォーテーション除去
-        .trim();
-    if (csvPath && !path.isAbsolute(csvPath)) {
-        const folder = vscode.workspace.workspaceFolders?.[0];
-        if (folder) {
-            csvPath = path.join(folder.uri.fsPath, csvPath);
-        }
-    }
-    return csvPath;
-}
-
-/** CSV が変わったら読み込み直す (保存の途中で何度も呼ばれるので少し待つ) */
-function watchCsv(csvPath: string) {
-    csvWatcher?.dispose();
-    csvWatcher = null;
-    if (!csvPath) {
-        return;
-    }
-    csvWatcher = vscode.workspace.createFileSystemWatcher(
-        new vscode.RelativePattern(vscode.Uri.file(path.dirname(csvPath)), path.basename(csvPath)));
-    const schedule = () => {
-        if (csvReloadTimer) {
-            clearTimeout(csvReloadTimer);
-        }
-        csvReloadTimer = setTimeout(() => {
-            csvReloadTimer = null;
-            void reloadCsv(false, false);
-        }, 300);
-    };
-    csvWatcher.onDidChange(schedule);
-    csvWatcher.onDidCreate(schedule);
-    csvWatcher.onDidDelete(schedule);
-}
-
-/**
- * commands.csv を読み込み、補完・ホバー・色分けに反映する。
- * showMessage: 読み込めたことを知らせる (コマンド・設定の変更から呼んだとき)
- * rewatch:     CSV の監視を作り直す (パスが変わったかもしれないとき)
- */
-async function reloadCsv(showMessage: boolean, rewatch = true): Promise<void> {
-    const csvPath = getCsvPath();
-    if (rewatch) {
-        watchCsv(csvPath);
-    }
-
-    if (!csvPath) {
-        setCommands([]);
-        const openSettings = "設定を開く";
-        void vscode.window.showWarningMessage(
-            "Gen3 Script: commands.csv のパスを設定してください (gen3-script-compiler の data/commands.csv)",
-            openSettings
-        ).then(choice => {
-            if (choice === openSettings) {
-                void vscode.commands.executeCommand("workbench.action.openSettings", "gen3script.commandsCsvPath");
-            }
-        });
-        return;
-    }
-
-    try {
-        setCommands(parseCommandsCsv(await fs.promises.readFile(csvPath, "utf8")));
-    } catch (e) {
-        setCommands([]);
-        log?.error(`commands.csv を読み込めません: ${csvPath}: ${e}`);
-        void vscode.window.showErrorMessage(`Gen3 Script: commands.csv を読み込めません: ${csvPath}`);
-        return;
-    }
-
-    log?.info(`commands.csv を読み込みました (${cachedCommands.length} 件): ${csvPath}`);
-    if (showMessage) {
-        void vscode.window.showInformationMessage(`commands.csv を読み込みました (${cachedCommands.length} 件)`);
-    }
-}
-
-function setCommands(commands: CommandDef[]) {
-    cachedCommands = commands;
-    clearCommandNameCache();
-    refreshSemanticTokens();
-}
-
-/** 読み込み済みの命令の一覧 */
-function getCommands(): CommandDef[] {
-    return cachedCommands;
-}
-
-// ===============================
 // activate
 // ===============================
 export async function activate(context: vscode.ExtensionContext) {
-    log = vscode.window.createOutputChannel("Gen3 Script", { log: true });
+    // ログ (出力パネルの「Gen3 Script」)
+    const log = vscode.window.createOutputChannel("Gen3 Script", { log: true });
     context.subscriptions.push(log);
 
-    // semantic tokens emitter 準備（再生成より先に用意しておく）
-    semanticTokensChangeEmitter = new vscode.EventEmitter<void>();
-    context.subscriptions.push(semanticTokensChangeEmitter);
+    // commands.csv の命令の一覧 (起動時・設定の変更時・CSV の変更時に、CSV を直接読む)
+    const store = new CommandStore(log);
+    context.subscriptions.push(store);
 
     context.subscriptions.push(
         vscode.commands.registerCommand(
             "gen3script.reloadCSV",
             async () => {
-                await reloadCsv(true);
+                await store.reload(true);
             }
         )
     );
 
     // 各種機能登録
     registerDiagnostics(context);
-    registerCompletionProvider(context);
-    registerHoverProvider(context);
-    registerSemanticTokensProvider(context);
+    registerCompletionProvider(context, store);
+    registerHoverProvider(context, store);
+    registerSemanticTokensProvider(context, store);
     registerBlockAutoClose(context);
-    registerConfigWatcher(context);
+    registerConfigWatcher(context, store);
 
     // commands.csv を読み込む (未設定ならパスの設定を促す)
-    await reloadCsv(false);
+    await store.reload(false);
 
     // activate 時点で既に開かれている gen3script ファイルも診断する
     // (.g3s を開いたことで起動したときは、まだエディターに表示されていないことがあるので、
@@ -217,13 +98,13 @@ function registerDiagnostics(context: vscode.ExtensionContext) {
     );
 }
 
-function registerCompletionProvider(context: vscode.ExtensionContext) {
+function registerCompletionProvider(context: vscode.ExtensionContext, store: CommandStore) {
     context.subscriptions.push(
         vscode.languages.registerCompletionItemProvider(
             "gen3script",
             {
                 async provideCompletionItems(document, position) {
-                    const commands = getCommands();
+                    const commands = store.commands;
 
                     const lineText = document.lineAt(position).text;
                     const prefix = lineText.slice(0, position.character);
@@ -242,12 +123,12 @@ function registerCompletionProvider(context: vscode.ExtensionContext) {
                     const lastChar = prefix.slice(-1);
 
                     // 記号で始まるコマンドだけに絞り込む
-                    const filtered = commands.filter((cmd: any) => {
+                    const filtered = commands.filter((cmd: CommandDef) => {
                         return cmd.name.startsWith(typedSymbol);
                     });
 
 
-                    return filtered.map((cmd: any) => {
+                    return filtered.map((cmd: CommandDef) => {
                         const item = new vscode.CompletionItem(cmd.name, vscode.CompletionItemKind.Function);
 
                         // 表示は CSV の name をそのまま
@@ -278,12 +159,10 @@ function registerCompletionProvider(context: vscode.ExtensionContext) {
     );
 }
 
-function registerHoverProvider(context: vscode.ExtensionContext) {
+function registerHoverProvider(context: vscode.ExtensionContext, store: CommandStore) {
     context.subscriptions.push(
         vscode.languages.registerHoverProvider("gen3script", {
             async provideHover(document, position) {
-                const commands = getCommands();
-
                 const line = document.lineAt(position).text;
 
                 // コメント内ならホバーを無効化
@@ -308,8 +187,7 @@ function registerHoverProvider(context: vscode.ExtensionContext) {
                 if (!word) { return; }
 
                 // 大文字小文字を区別せずに Hover を表示
-                const lowerWord = word.toLowerCase();
-                const cmd = commands.find((c: any) => c.name.toLowerCase() === lowerWord);
+                const cmd = store.find(word);
                 if (cmd) {
                     const md = new vscode.MarkdownString(cmd.hover.replace(/\\n/g, "\n"));
                     return new vscode.Hover(md);
@@ -319,18 +197,19 @@ function registerHoverProvider(context: vscode.ExtensionContext) {
     );
 }
 
-function registerSemanticTokensProvider(context: vscode.ExtensionContext) {
+function registerSemanticTokensProvider(context: vscode.ExtensionContext, store: CommandStore) {
     context.subscriptions.push(vscode.languages.registerDocumentSemanticTokensProvider(
         { language: "gen3script" },
         {
-            onDidChangeSemanticTokens: semanticTokensChangeEmitter!.event,
+            // commands.csv を読み込み直したら色分けし直す
+            onDidChangeSemanticTokens: store.onDidChange,
 
             async provideDocumentSemanticTokens(document) {
-                return buildTokens(document, legend, context);
+                return buildTokens(document, legend, context, store);
             },
 
             async provideDocumentSemanticTokensEdits(document, previousResultId, previousTokens) {
-                return buildTokens(document, legend, context);
+                return buildTokens(document, legend, context, store);
             }
         },
         legend
@@ -384,26 +263,11 @@ function registerBlockAutoClose(context: vscode.ExtensionContext) {
     }));
 }
 
-function registerConfigWatcher(context: vscode.ExtensionContext) {
+function registerConfigWatcher(context: vscode.ExtensionContext, store: CommandStore) {
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(async (event) => {
         if (!event.affectsConfiguration("gen3script.commandsCsvPath")) { return; }
-        await reloadCsv(true);
+        await store.reload(true);
     }));
-}
-
-// ===============================
-// 命令名 (小文字) の一覧
-// ===============================
-function getCommandNames(commands: any[]): Set<string> {
-    if (cachedCommandNames) {
-        return cachedCommandNames;
-    }
-    const names = new Set(commands.map(cmd => String(cmd.name).toLowerCase()));
-    // CSV を読み込む前 (空) はキャッシュしない
-    if (names.size > 0) {
-        cachedCommandNames = names;
-    }
-    return names;
 }
 
 /** 文書の各行 */
@@ -426,16 +290,15 @@ function parseDocument(document: vscode.TextDocument): LineInfo[] {
 async function buildTokens(
     document: vscode.TextDocument,
     legend: vscode.SemanticTokensLegend,
-    context: vscode.ExtensionContext
+    context: vscode.ExtensionContext,
+    store: CommandStore
 ) {
-    const commands = getCommands();
-
     const builder = new vscode.SemanticTokensBuilder(legend);
     const infos = parseDocument(document);
 
     // 命令: 命令の行の先頭のトークン、ブロックの開始・終了の行
     // (行頭の字下げを含めて行内の列で数えるので、字下げしても位置がずれない)
-    const spans = findCommandSpans(infos, getCommandNames(commands));
+    const spans = findCommandSpans(infos, store.names);
     let next = 0;
 
     infos.forEach((info, line) => {
@@ -737,11 +600,5 @@ async function handleBlockAutoClose(
 // ===============================
 // deactivate
 // ===============================
-export function deactivate() {
-    csvWatcher?.dispose();
-    csvWatcher = null;
-    if (csvReloadTimer) {
-        clearTimeout(csvReloadTimer);
-        csvReloadTimer = null;
-    }
-}
+// CSV の監視などの後片付けは、context.subscriptions に入れた CommandStore の dispose で行う
+export function deactivate() {}
