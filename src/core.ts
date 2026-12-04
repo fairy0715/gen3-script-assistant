@@ -550,8 +550,10 @@ function checkThumbInstruction(mnemonic: string, operands: string[], unified: bo
             return null;
         }
         const allLow = !anyHigh;
-        if (base === "add" && (operands.length === 2 || rd === rn) && !allLow) {
-            return null;   // 高位レジスタの add (フラグを変えない)
+        // 高位レジスタの add rd, rm (フラグを変えない)。足し算は入れ替えられるので Rd がどちらのソースと同じでもよい
+        // (add r0, r8, r0 は 2.19 以降の as ではエラーになるが、版によるのでコンパイル時に任せる)
+        if (base === "add" && (operands.length === 2 || rd === rn || rd === regs[2]) && !allLow) {
+            return null;
         }
         return allLow ? needS : form;
     }
@@ -604,15 +606,30 @@ function checkThumbInstruction(mnemonic: string, operands: string[], unified: bo
     }
 
     if (base.startsWith("ldm") || base.startsWith("stm")) {
+        const isLoad = base.startsWith("ldm");
         const writeBack = /!$/.test(operands[0] ?? "");
         const rn = registerNumber((operands[0] ?? "").replace(/!$/, ""));
         const list = registerList(operands[1] ?? "");
+        // unified では as が同じ動作の 16 ビット命令に置き換えることがある (版による)
+        // - レジスタ1つで ! なし → ldr / str (2.21 以降)
+        // - ldmia sp! → pop (2.18 以降。pc を含むものは 2.44 以降)
+        const single = list !== null && list.length === 1;
+        if (unified && rn === 13) {
+            if (writeBack && !isLoad) {
+                return `${shown} sp! は push と動作が違います (push は sp を減らしてから、その下に書き込みます)。` +
+                    `as の版によっては、エラーにならずに push になります`;
+            }
+            if (writeBack) {
+                return list && list.some(n => n > 7 && n !== 15) ? `${shown} sp! に使えるのは r0〜r7 と pc だけです` : null;
+            }
+            return list === null || single ? null : form;
+        }
         if ((rn !== null && rn > 7) || (list && list.some(n => n > 7))) {
             return high;
         }
         // 16 ビットの ldm/stm は必ず書き戻す (ldm で rn が一覧にあるときは書き戻さない)
-        if (unified && !writeBack && rn !== null &&
-            !(base.startsWith("ldm") && list && list.includes(rn))) {
+        if (unified && !writeBack && rn !== null && !single &&
+            !(isLoad && list && list.includes(rn))) {
             return `.syntax unified では ${operands[0]}! と書いてください (GBA の CPU の ${base} は rn を書き換えます)`;
         }
         return null;

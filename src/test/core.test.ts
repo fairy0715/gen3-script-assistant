@@ -189,6 +189,28 @@ suite('checkThumb (#Thumb の GBA の CPU にない命令)', () => {
             "mrs r0, cpsr"]), [0, 1, 2, 3, 4]);
     });
 
+    test('unified の add は、Rd がどちらのソースと同じでも高位レジスタがあれば error にしない', () => {
+        assert.deepStrictEqual(thumbLines([".syntax unified",
+            "add r8, r8, r0", "add r8, r0, r8", "add r0, r8, r0", "add r0, r1, r0", "add r0, r1, r8"]), [4, 5]);
+    });
+
+    test('unified の ldmia / stmia: as が同じ動作の 16 ビット命令にできる形は error にしない', () => {
+        // レジスタ1つで ! なし (ldr / str になる)、ldmia sp! (pop になる)
+        assert.deepStrictEqual(thumbLines([".syntax unified",
+            "ldmia r0, {r1}", "stmia r0, {r1}", "ldmia sp, {r1}", "stmia sp, {r1}",
+            "ldmia sp!, {r4-r7}", "ldmia sp!, {r4, pc}", "ldmfd sp!, {r0}"]), []);
+        // 2つ以上で ! なし、ldmia sp! の lr、旧来の文法の sp
+        assert.deepStrictEqual(thumbLines([".syntax unified", "stmia r0, {r1, r2}", "ldmia sp, {r1, r2}",
+            "ldmia sp!, {r4, lr}", ".syntax divided", "ldmia sp!, {r4}"]), [1, 2, 3, 5]);
+    });
+
+    test('stmia sp! は push と動作が違うので error (as の版によっては push になる)', () => {
+        const lines = ["#Thumb", ".syntax unified", "stmia sp!, {r4}", "#EndThumb"];
+        const problems = checkThumb(lines, parseLines(lines));
+        assert.deepStrictEqual(problems.map(p => p.line), [2]);
+        assert.match(problems[0].message, /push と動作が違います/);
+    });
+
     test('マクロの中身と、.arm の間は調べない', () => {
         assert.deepStrictEqual(thumbLines([".macro m", "  rev r0, r0", ".endm", "m",
             ".arm", "mla r0, r1, r2, r3", ".thumb", "mla r0, r1, r2, r3"]), [7]);
