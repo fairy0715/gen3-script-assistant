@@ -178,6 +178,17 @@ suite('checkThumb (#Thumb の GBA の CPU にない命令)', () => {
             [[1, 19, 29]]);
     });
 
+    test('アセンブラの版で結果が変わるものと、知らない語は error にしない (コンパイル時の as に任せる)', () => {
+        assert.deepStrictEqual(thumbLines([".syntax unified", "nop.n", "udf 0", "foo r0", "bl.w f", "adds.n r0, r1"]),
+            []);
+        assert.deepStrictEqual(thumbLines(["udf 0", "nop.n"]), []);
+    });
+
+    test('ARM の命令として知られていて ARMv4T の Thumb にないものは、s や条件が付いていても error', () => {
+        assert.deepStrictEqual(thumbLines(["ite eq", "mlas r0, r1, r2, r3", "reveq r0, r1", "ldrexb r0, [r1]",
+            "mrs r0, cpsr"]), [0, 1, 2, 3, 4]);
+    });
+
     test('マクロの中身と、.arm の間は調べない', () => {
         assert.deepStrictEqual(thumbLines([".macro m", "  rev r0, r0", ".endm", "m",
             ".arm", "mla r0, r1, r2, r3", ".thumb", "mla r0, r1, r2, r3"]), [7]);

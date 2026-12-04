@@ -319,7 +319,8 @@ export function findCommandSpans(infos: LineInfo[], commandNames: Set<string>): 
 // コンパイラは as で組み立ててから確かめるが、ここでは書いた文から判定する。
 // - 文法はブロックごとに旧来 (divided) から始まり、.syntax unified / divided で切り替わる
 // - unified では 16 ビット命令のデータ処理は s 付き (フラグを変える) で書く。s がないと 32 ビット命令になる
-// - 即値やオフセットの範囲は as のエラーに任せる
+// - アセンブラ (binutils) の版によらず誤りになるものだけを出す。版によって結果が変わるもの
+//   (nop.n の機械語・udf を知っているかなど) と、即値やオフセットの範囲はコンパイル時の as に任せる
 
 /** ARMv4T の Thumb 命令 (長いものから調べる) */
 const THUMB_BASES = [
@@ -329,6 +330,39 @@ const THUMB_BASES = [
     "neg", "nop", "orr", "pop", "ror", "rsb", "sbc", "stm", "str", "sub", "swi", "svc", "tst", "adr",
     "bl", "bx", "b",
 ];
+/** ARM の命令のうち、ARMv4T の Thumb にないもの (長いものから調べる。it・ite などは別に調べる) */
+const NOT_ARMV4T = [
+    // ARMv5 以降の Thumb 命令
+    "blx", "bkpt", "cbz", "cbnz", "cpy", "rev16", "revsh", "rev", "rbit",
+    "sxtab", "sxtah", "uxtab", "uxtah", "sxtb", "sxth", "uxtb", "uxth",
+    "cpsid", "cpsie", "cps", "setend", "yield", "wfi", "wfe", "sev", "dmb", "dsb", "isb", "clrex",
+    "movw", "movt", "udiv", "sdiv", "mla", "mls", "clz", "bfi", "bfc", "ubfx", "sbfx", "orn", "teq", "rrx",
+    "tbb", "tbh", "smull", "umull", "smlal", "umlal", "ssat", "usat", "pld", "pli",
+    "ldrexb", "ldrexh", "ldrexd", "ldrex", "strexb", "strexh", "strexd", "strex", "ldrd", "strd",
+    "ldrsbt", "ldrsht", "ldrbt", "ldrht", "ldrt", "strbt", "strht", "strt",
+    "ldmdb", "ldmea", "stmdb", "stmfd", "qadd", "qsub", "qdadd", "qdsub",
+    // Thumb にない命令 (ARM 状態の命令・コプロセッサ)
+    "mrs", "msr", "mcrr", "mrrc", "mcr", "mrc", "cdp", "ldc", "stc", "swp", "smc",
+];
+
+/**
+ * 命令名を「命令 + s + 条件」に分ける (旧来の文法の「命令 + 条件 + s」も)。
+ * names は長いものから並べる。canTakeS が false の命令には s を付けられない。
+ */
+function splitMnemonic(mnemonic: string, names: string[], canTakeS: (name: string) => boolean) {
+    const suffix = new RegExp(`^(?:(s)?(${CONDITIONS})?|(${CONDITIONS})(s))$`);
+    for (const name of names) {
+        if (!mnemonic.startsWith(name)) {
+            continue;
+        }
+        const m = suffix.exec(mnemonic.slice(name.length));
+        if (m && (!(m[1] || m[4]) || canTakeS(name))) {
+            return { base: name, s: Boolean(m[1] || m[4]), cond: m[2] || m[3] || "" };
+        }
+    }
+    return null;
+}
+
 /** s を付けられる命令 (unified でフラグを変える形) */
 const S_OPS = new Set(["adc", "add", "and", "asr", "bic", "eor", "lsl", "lsr", "mov", "mul", "mvn",
     "neg", "orr", "ror", "rsb", "sbc", "sub"]);
@@ -427,33 +461,24 @@ function splitStatements(line: string): Token[] {
  */
 function checkThumbInstruction(mnemonic: string, operands: string[], unified: boolean): string | null {
     const shown = mnemonic;
-    if (mnemonic.endsWith(".w")) {
-        return `.w の付いた命令 (32 ビット命令) は GBA の CPU にはありません`;
-    }
-    if (mnemonic.endsWith(".n")) {
+    const width = /\.([nw])$/.exec(mnemonic)?.[1] ?? "";
+    if (width) {
         mnemonic = mnemonic.slice(0, -2);
-        if (unified && mnemonic === "nop") {
-            return `nop.n は GBA の CPU にない命令 (BF00) になります。nop と書いてください`;
-        }
     }
 
-    let base = "";
-    let s = false;
-    let cond = "";
-    for (const candidate of THUMB_BASES) {
-        if (!mnemonic.startsWith(candidate)) {
-            continue;
+    const parsed = splitMnemonic(mnemonic, THUMB_BASES, name => S_OPS.has(name));
+    if (!parsed) {
+        // ARM の命令として知られていて ARMv4T の Thumb にないものだけを error にする
+        // (知らない語は、マクロ・アセンブラ独自の別名・書き誤りかもしれないので as に任せる)
+        if (/^it[te]{0,3}$/.test(mnemonic) || splitMnemonic(mnemonic, NOT_ARMV4T, () => true)) {
+            return `${shown} は GBA の CPU (ARMv4T) の Thumb 命令にはありません`;
         }
-        const m = new RegExp(`^(?:(s)?(${CONDITIONS})?|(${CONDITIONS})(s))$`).exec(mnemonic.slice(candidate.length));
-        if (m && (!(m[1] || m[4]) || S_OPS.has(candidate))) {
-            base = candidate;
-            s = Boolean(m[1] || m[4]);
-            cond = m[2] || m[3] || "";
-            break;
-        }
+        return null;
     }
-    if (!base) {
-        return `${shown} は GBA の CPU (ARMv4T) の Thumb 命令にはありません`;
+    const { base, s, cond } = parsed;
+    // ARMv4T の 32 ビットの Thumb 命令は bl だけ
+    if (width === "w" && base !== "bl") {
+        return `.w の付いた命令 (32 ビット命令) は GBA の CPU にはありません`;
     }
     if (cond && base !== "b") {
         return `条件付きで実行できるのは b だけです (${shown} は GBA の CPU にはありません)`;
