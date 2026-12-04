@@ -61,7 +61,7 @@
 
 ### スクリプトの書き方
 
-文法は [sample.g3s](/sample.g3s) を確認してください
+文法は gen3-script-compiler の [sample.g3s](https://github.com/fairy0715/gen3-script-compiler/blob/main/sample.g3s) を確認してください
 
 ## 実装予定
 
