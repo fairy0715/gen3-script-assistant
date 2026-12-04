@@ -188,6 +188,15 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
             ["0:Information", "2:Warning", "4:Warning", "7:Error"]);
     });
 
+    test('診断: #Thumb の GBA の CPU にない命令 (.syntax unified の有無で変わる)', async () => {
+        const editor = await openUntitled(
+            "#Thumb\n    adds r0, r1\n    rev r0, r0\n    .syntax unified\n    adds r0, r1\n    and r0, r1\n#EndThumb");
+        assert.deepStrictEqual(
+            await waitFor(() => diagnosticsOf(editor.document), d => d.length >= 3),
+            ["1:Error", "2:Error", "5:Error"]);
+        await closeEditor();
+    });
+
     test('CSV を保存すると自動で読み込み直す (A1)', async () => {
         fs.appendFileSync(csvPath, "Foo,フー,\"**Foo**\",99,\r\n");
         assert.deepStrictEqual(

@@ -311,3 +311,354 @@ export function findCommandSpans(infos: LineInfo[], commandNames: Set<string>): 
     });
     return spans;
 }
+
+// ===============================
+// #Thumb: GBA の CPU にない命令
+// ===============================
+// GBA の CPU (ARM7TDMI、ARMv4T) の Thumb 命令にない命令・形を見つける。
+// コンパイラは as で組み立ててから確かめるが、ここでは書いた文から判定する。
+// - 文法はブロックごとに旧来 (divided) から始まり、.syntax unified / divided で切り替わる
+// - unified では 16 ビット命令のデータ処理は s 付き (フラグを変える) で書く。s がないと 32 ビット命令になる
+// - 即値やオフセットの範囲は as のエラーに任せる
+
+/** ARMv4T の Thumb 命令 (長いものから調べる) */
+const THUMB_BASES = [
+    "ldmia", "ldmfd", "stmia", "stmea", "ldrsb", "ldrsh",
+    "push", "ldrb", "ldrh", "strb", "strh",
+    "adc", "add", "and", "asr", "bic", "cmn", "cmp", "eor", "ldm", "ldr", "lsl", "lsr", "mov", "mul", "mvn",
+    "neg", "nop", "orr", "pop", "ror", "rsb", "sbc", "stm", "str", "sub", "swi", "svc", "tst", "adr",
+    "bl", "bx", "b",
+];
+/** s を付けられる命令 (unified でフラグを変える形) */
+const S_OPS = new Set(["adc", "add", "and", "asr", "bic", "eor", "lsl", "lsr", "mov", "mul", "mvn",
+    "neg", "orr", "ror", "rsb", "sbc", "sub"]);
+/** unified で s が必要な命令 (16 ビットの形はフラグを変えるものしかない) */
+const NEED_S = new Set(["adc", "and", "asr", "bic", "eor", "lsl", "lsr", "mul", "mvn", "neg", "orr", "ror",
+    "rsb", "sbc"]);
+/** Rd と入れ替えてよい命令 (ands r0, r1, r0 も 16 ビット) */
+const COMMUTATIVE = new Set(["adc", "and", "eor", "mul", "orr"]);
+const CONDITIONS = "eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|al";
+const REGISTER_NAMES: Record<string, number> = { sb: 9, sl: 10, fp: 11, ip: 12, sp: 13, lr: 14, pc: 15 };
+
+/** レジスタ名なら番号、そうでなければ null */
+function registerNumber(operand: string): number | null {
+    const name = operand.trim().toLowerCase();
+    const m = /^r(\d{1,2})$/.exec(name);
+    if (m) {
+        const n = Number(m[1]);
+        return n <= 15 ? n : null;
+    }
+    return name in REGISTER_NAMES ? REGISTER_NAMES[name] : null;
+}
+
+/** {r0-r3, lr} のレジスタ番号 (読めない名前があれば null) */
+function registerList(operand: string): number[] | null {
+    const m = /^\{(.*)\}\s*\^?$/.exec(operand.trim());
+    if (!m) {
+        return null;
+    }
+    const result: number[] = [];
+    for (const part of m[1].split(",")) {
+        const range = part.split("-").map(registerNumber);
+        if (range.some(n => n === null) || range.length > 2) {
+            return null;
+        }
+        const [from, to] = [range[0]!, range[range.length - 1]!];
+        for (let n = from; n <= to; n++) {
+            result.push(n);
+        }
+    }
+    return result;
+}
+
+/** , で区切る ([ ] と { } の中の , では区切らない) */
+function splitOperands(text: string): string[] {
+    const result: string[] = [];
+    let depth = 0;
+    let current = "";
+    for (const ch of text) {
+        if (ch === "[" || ch === "{") {
+            depth++;
+        } else if (ch === "]" || ch === "}") {
+            depth--;
+        }
+        if (ch === "," && depth === 0) {
+            result.push(current.trim());
+            current = "";
+        } else {
+            current += ch;
+        }
+    }
+    if (current.trim() !== "") {
+        result.push(current.trim());
+    }
+    return result;
+}
+
+const isImmediate = (operand: string) => /^#/.test(operand) || /^-?(0x[0-9a-f]+|\d+)$/i.test(operand);
+
+/**
+ * アセンブリの1行を文に分ける (@ から後ろはコメント、; は文の区切り。"..." の中は除く)。
+ * 戻り値: [{ 文, 行内の列 }]
+ */
+function splitStatements(line: string): Token[] {
+    const result: Token[] = [];
+    let start = 0;
+    let quoted = false;
+    let i = 0;
+    for (; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"' && line[i - 1] !== "\\") {
+            quoted = !quoted;
+        } else if (!quoted && ch === "@") {
+            break;
+        } else if (!quoted && ch === ";") {
+            result.push({ text: line.slice(start, i), start });
+            start = i + 1;
+        }
+    }
+    result.push({ text: line.slice(start, i), start });
+    return result;
+}
+
+/**
+ * 1つの命令を調べ、GBA の CPU にないときはその理由を返す。
+ * mnemonic は小文字、operands は , で区切ったもの。
+ */
+function checkThumbInstruction(mnemonic: string, operands: string[], unified: boolean): string | null {
+    const shown = mnemonic;
+    if (mnemonic.endsWith(".w")) {
+        return `.w の付いた命令 (32 ビット命令) は GBA の CPU にはありません`;
+    }
+    if (mnemonic.endsWith(".n")) {
+        mnemonic = mnemonic.slice(0, -2);
+        if (unified && mnemonic === "nop") {
+            return `nop.n は GBA の CPU にない命令 (BF00) になります。nop と書いてください`;
+        }
+    }
+
+    let base = "";
+    let s = false;
+    let cond = "";
+    for (const candidate of THUMB_BASES) {
+        if (!mnemonic.startsWith(candidate)) {
+            continue;
+        }
+        const m = new RegExp(`^(?:(s)?(${CONDITIONS})?|(${CONDITIONS})(s))$`).exec(mnemonic.slice(candidate.length));
+        if (m && (!(m[1] || m[4]) || S_OPS.has(candidate))) {
+            base = candidate;
+            s = Boolean(m[1] || m[4]);
+            cond = m[2] || m[3] || "";
+            break;
+        }
+    }
+    if (!base) {
+        return `${shown} は GBA の CPU (ARMv4T) の Thumb 命令にはありません`;
+    }
+    if (cond && base !== "b") {
+        return `条件付きで実行できるのは b だけです (${shown} は GBA の CPU にはありません)`;
+    }
+    if (s && !unified && base !== "mov") {
+        return `旧来の文法では ${base} と書きます (${shown} を使うには .syntax unified が必要です)`;
+    }
+    if (base === "rsb" && !unified) {
+        return `旧来の文法では neg と書きます (rsb を使うには .syntax unified が必要です)`;
+    }
+
+    const regs = operands.map(registerNumber);
+    const anyHigh = regs.some(n => n !== null && n > 7);
+    const high = `${shown} のこの形では r8〜r15 (sp・lr・pc) は使えません (GBA の CPU にない形です)`;
+    const form = `この形の ${shown} は GBA の CPU (ARMv4T) にありません`;
+    const needS = `.syntax unified では ${base}s と書いてください (${shown} は GBA の CPU にない 32 ビット命令になります)`;
+
+    if (NEED_S.has(base)) {
+        if (unified && !s) {
+            return needS;
+        }
+        if (anyHigh) {
+            return high;
+        }
+        // 3つのレジスタ: 16 ビットの形は Rd が Rn (入れ替えてよい命令は Rm でも) と同じときだけ
+        if (operands.length === 3 && regs.every(n => n !== null) &&
+            !(regs[0] === regs[1] || (COMMUTATIVE.has(base) && regs[0] === regs[2]))) {
+            return form;
+        }
+        return null;
+    }
+
+    if (base === "mov") {
+        if (!unified) {
+            return null;
+        }
+        if (s) {
+            return anyHigh ? high : null;
+        }
+        if (operands.length !== 2 || isImmediate(operands[1])) {
+            return needS;
+        }
+        if (regs[0] !== null && regs[1] !== null && regs[0] <= 7 && regs[1] <= 7) {
+            return `.syntax unified の mov で r0〜r7 どうしは使えません (GBA の CPU では動作が決まっていません)。` +
+                `movs (フラグが変わります) か adds ${operands[0]}, ${operands[1]}, #0 と書いてください`;
+        }
+        return null;
+    }
+
+    if (base === "add" || base === "sub") {
+        if (!unified) {
+            return null;
+        }
+        if (s) {
+            return anyHigh ? high : null;
+        }
+        const [rd, rn] = regs;
+        if (isImmediate(operands[operands.length - 1])) {
+            // add/sub sp, #imm・add rd, sp/pc, #imm だけが s なしの 16 ビット
+            const toSp = rd === 13 && (operands.length === 2 || rn === 13);
+            const fromSpPc = base === "add" && operands.length === 3 && rd !== null && rd <= 7 &&
+                (rn === 13 || rn === 15);
+            if (toSp || fromSpPc) {
+                return null;
+            }
+            return rd !== null && rd <= 7 ? needS : form;
+        }
+        if (regs.some(n => n === null)) {
+            return null;
+        }
+        const allLow = !anyHigh;
+        if (base === "add" && (operands.length === 2 || rd === rn) && !allLow) {
+            return null;   // 高位レジスタの add (フラグを変えない)
+        }
+        return allLow ? needS : form;
+    }
+
+    if (base === "cmp" || base === "cmn" || base === "tst") {
+        if (base === "cmp" && !isImmediate(operands[1] ?? "")) {
+            return null;
+        }
+        return anyHigh ? high : null;
+    }
+
+    if (base.startsWith("ldr") || base.startsWith("str")) {
+        if (regs[0] !== null && regs[0] > 7) {
+            return high;
+        }
+        const address = operands[1] ?? "";
+        if (!address.startsWith("[")) {
+            return null;   // ldr rX, =値 / ラベル
+        }
+        if (operands.length > 2 || /\]\s*!/.test(address)) {
+            return `${shown} で書き戻し (! や [rn], #imm) は使えません (GBA の CPU にない形です)`;
+        }
+        const parts = splitOperands(address.replace(/^\[|\]$/g, ""));
+        const rn = registerNumber(parts[0] ?? "");
+        if (parts.length > 2) {
+            return form;
+        }
+        const offset = parts[1];
+        const offsetReg = offset === undefined ? null : registerNumber(offset);
+        if (rn === 13 || rn === 15) {
+            const ok = offsetReg === null && (base === "ldr" || (base === "str" && rn === 13));
+            return ok ? null : form;
+        }
+        if ((rn !== null && rn > 7) || (offsetReg !== null && offsetReg > 7)) {
+            return high;
+        }
+        if ((base === "ldrsb" || base === "ldrsh") && offsetReg === null) {
+            return `${shown} はレジスタのオフセット ([rn, rm]) でしか使えません`;
+        }
+        return null;
+    }
+
+    if (base === "push" || base === "pop") {
+        const list = registerList(operands[0] ?? "");
+        const extra = base === "push" ? 14 : 15;
+        if (list && list.some(n => n > 7 && n !== extra)) {
+            return `${shown} に使えるのは r0〜r7 と ${base === "push" ? "lr" : "pc"} だけです`;
+        }
+        return null;
+    }
+
+    if (base.startsWith("ldm") || base.startsWith("stm")) {
+        const writeBack = /!$/.test(operands[0] ?? "");
+        const rn = registerNumber((operands[0] ?? "").replace(/!$/, ""));
+        const list = registerList(operands[1] ?? "");
+        if ((rn !== null && rn > 7) || (list && list.some(n => n > 7))) {
+            return high;
+        }
+        // 16 ビットの ldm/stm は必ず書き戻す (ldm で rn が一覧にあるときは書き戻さない)
+        if (unified && !writeBack && rn !== null &&
+            !(base.startsWith("ldm") && list && list.includes(rn))) {
+            return `.syntax unified では ${operands[0]}! と書いてください (GBA の CPU の ${base} は rn を書き換えます)`;
+        }
+        return null;
+    }
+
+    if (base === "adr") {
+        return regs[0] !== null && regs[0] > 7 ? high : null;
+    }
+    return null;
+}
+
+/**
+ * #Thumb ブロックの中から GBA の CPU にない命令を探す。
+ * lines は文書の各行、infos はその parseLines の結果。
+ */
+export function checkThumb(lines: string[], infos: LineInfo[]): Problem[] {
+    const problems: Problem[] = [];
+    let unified = false;
+    let arm = false;               // .arm / .code 32 の間は調べない
+    let inMacro = false;           // .macro ～ .endm の中は、使う場所の文法がわからないので調べない
+    const macros = new Set<string>();
+
+    infos.forEach((info, line) => {
+        if (info.kind === "blockStart" && info.block === "thumb") {
+            unified = false;
+            arm = false;
+            inMacro = false;
+            return;
+        }
+        if (info.kind !== "blockContent" || info.block !== "thumb") {
+            return;
+        }
+        // コンパイラは // から後ろを除いてから as に渡す
+        for (const statement of splitStatements(stripComment(lines[line]))) {
+            const labels = /^\s*(?:[\w.$]+:\s*)*/.exec(statement.text)![0];
+            const body = statement.text.slice(labels.length).trimEnd();
+            if (body === "") {
+                continue;
+            }
+            const m = /^(\S+)\s*(.*)$/.exec(body)!;
+            const word = m[1].toLowerCase();
+            const rest = m[2];
+
+            if (word.startsWith(".")) {
+                if (word === ".macro") {
+                    inMacro = true;
+                    const name = /^[\w.$]+/.exec(rest);
+                    if (name) {
+                        macros.add(name[0].toLowerCase());
+                    }
+                } else if (word === ".endm") {
+                    inMacro = false;
+                } else if (word === ".syntax") {
+                    unified = /^unified\b/i.test(rest.trim());
+                } else if (word === ".arm" || (word === ".code" && rest.trim() === "32")) {
+                    arm = true;
+                } else if (word === ".thumb" || (word === ".code" && rest.trim() === "16")) {
+                    arm = false;
+                }
+                continue;
+            }
+            if (inMacro || arm || macros.has(word) || /^[\w.$]+\s*=/.test(body) || rest.includes("\\")) {
+                continue;
+            }
+
+            const message = checkThumbInstruction(word, splitOperands(rest), unified);
+            if (message) {
+                const start = statement.start + labels.length;
+                problems.push({ line, start, end: start + body.length, message, severity: "error" });
+            }
+        }
+    });
+    return problems;
+}

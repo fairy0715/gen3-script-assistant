@@ -3,7 +3,7 @@
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
-import { parseLines, checkLabels, findCommandSpans, parseCommandsCsv, debounceByKey, Problem } from '../core';
+import { parseLines, checkLabels, checkThumb, findCommandSpans, parseCommandsCsv, debounceByKey, Problem } from '../core';
 
 const COMMANDS = new Set(["#org", "#static", "#text", "#endtext", "#braille", "#endbraille",
     "#thumb", "#endthumb", "wait", "end", "goto", "if", "nop", "nop01", "callasm"]);
@@ -116,6 +116,76 @@ suite('checkLabels (2-3: ラベルの診断)', () => {
 
     test('コメントの中の @ は対象外', () => {
         assert.deepStrictEqual(labels(["End // Goto @nowhere"]), []);
+    });
+});
+
+/** #Thumb ブロックの中身を調べ、問題のある行 (ブロックの中身の何行目か、0 始まり) を返す */
+function thumbLines(body: string[]): number[] {
+    const lines = ["#Thumb", ...body, "#EndThumb"];
+    return checkThumb(lines, parseLines(lines)).map(p => p.line - 1);
+}
+
+suite('checkThumb (#Thumb の GBA の CPU にない命令)', () => {
+    test('GBA の CPU にない命令は、どちらの文法でも error', () => {
+        const body = ["cbz r0, f", "rev r0, r1", "blx r0", "bkpt 0", "yield", "movw r0, #1", "nop.w", "b.w f",
+            "moveq r0, r1", "cpy r0, r1", "stmdb r0!, {r1}"];
+        assert.deepStrictEqual(thumbLines(body), body.map((_, i) => i));
+        assert.deepStrictEqual(thumbLines([".syntax unified", ...body]), body.map((_, i) => i + 1));
+    });
+
+    test('ARMv4T の命令は error にしない', () => {
+        assert.deepStrictEqual(thumbLines([
+            "f:  push {r4-r7, lr}", "mov r0, r1", "mov r8, r0", "add r0, r1", "add r0, r8", "lsl r0, r1, #2",
+            "ldr r0, =0x020375D8", "ldr r1, [r0, #4]", "ldrsb r0, [r1, r2]", "ldr r0, [sp, #8]",
+            "add r0, sp, #4", "add sp, #8", "sub sp, #8", "cmp r0, r8", "ldmia r0!, {r1-r3}",
+            "beq f", "bls f", "bl f", "bx r0", "swi 6", "nop", "pop {r4-r7, pc}",
+            ".word 0xF000F800", ".hword 0xBF00",
+        ]), []);
+    });
+
+    test('旧来の文法で s を付けると error (unified の書き方)', () => {
+        const problems = checkThumb(["#Thumb", "  adds r0, r1", "  movs r0, #1", "#EndThumb"],
+            parseLines(["#Thumb", "  adds r0, r1", "  movs r0, #1", "#EndThumb"]));
+        assert.deepStrictEqual(problems.map(p => [p.line, p.start, p.end]), [[1, 2, 13]]);
+        assert.match(problems[0].message, /旧来の文法では add と書きます/);
+    });
+
+    test('unified では s のない 32 ビットの形と、下位レジスタ同士の mov を error', () => {
+        const body = [".syntax unified", "and r0, r1", "mov r0, #1", "add r0, r1, r2", "sub r0, #1",
+            "mov r0, r1", "add.w r0, r1, r2", "ldmia r0, {r1, r2}", "ldr r8, [r1]", "push {r8}",
+            "ands r0, r1, r2", "lsls r8, r0, #1"];
+        assert.deepStrictEqual(thumbLines(body), body.slice(1).map((_, i) => i + 1));
+    });
+
+    test('unified の 16 ビットの形は error にしない', () => {
+        assert.deepStrictEqual(thumbLines([".syntax unified",
+            "ands r0, r1", "ands r0, r1, r0", "movs r0, r1", "movs r0, #255", "mov r0, r8", "mov pc, lr",
+            "adds r0, r1, #7", "subs r0, #1", "add r0, r0, r8", "add r0, pc, #8", "lsls r0, r1, #2",
+            "muls r0, r1, r0", "rsbs r0, r1, #0", "ldmia r0, {r0, r2}", "stmia r0!, {r1}", "nop",
+        ]), []);
+    });
+
+    test('.syntax divided で旧来の文法に戻り、ブロックごとに旧来から始まる', () => {
+        assert.deepStrictEqual(thumbLines([".syntax unified", "and r0, r1", ".syntax divided", "and r0, r1"]),
+            [1]);
+        const lines = ["#Thumb", ".syntax unified", "#EndThumb", "#Thumb", "and r0, r1", "#EndThumb"];
+        assert.deepStrictEqual(checkThumb(lines, parseLines(lines)), []);
+    });
+
+    test('ラベル・; で区切った文・コメントを読み、範囲は命令から文の終わりまで', () => {
+        const lines = ["#Thumb", "  L1: movs r0, #1; rev r0, r0 @ cbz", "  bx lr // blx r0", "#EndThumb"];
+        assert.deepStrictEqual(checkThumb(lines, parseLines(lines)).map(p => [p.line, p.start, p.end]),
+            [[1, 19, 29]]);
+    });
+
+    test('マクロの中身と、.arm の間は調べない', () => {
+        assert.deepStrictEqual(thumbLines([".macro m", "  rev r0, r0", ".endm", "m",
+            ".arm", "mla r0, r1, r2, r3", ".thumb", "mla r0, r1, r2, r3"]), [7]);
+    });
+
+    test('#Thumb の外は調べない', () => {
+        const lines = ["Wait 1", "#Text", "rev r0, r1", "#EndText"];
+        assert.deepStrictEqual(checkThumb(lines, parseLines(lines)), []);
     });
 });
 

@@ -5,7 +5,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
 import {
-    parseLines, checkLabels, findCommandSpans, parseCommandsCsv, debounceByKey, CommandDef, LineInfo, Severity
+    parseLines, checkLabels, checkThumb, findCommandSpans, parseCommandsCsv, debounceByKey, CommandDef, LineInfo, Severity
 } from './core';
 
 // ===============================
@@ -400,13 +400,18 @@ function getCommandNames(commands: any[]): Set<string> {
     return names;
 }
 
-/** 文書の行を core.parseLines で解析する */
-function parseDocument(document: vscode.TextDocument): LineInfo[] {
+/** 文書の各行 */
+function documentLines(document: vscode.TextDocument): string[] {
     const lines: string[] = [];
     for (let i = 0; i < document.lineCount; i++) {
         lines.push(document.lineAt(i).text);
     }
-    return parseLines(lines);
+    return lines;
+}
+
+/** 文書の行を core.parseLines で解析する */
+function parseDocument(document: vscode.TextDocument): LineInfo[] {
+    return parseLines(documentLines(document));
 }
 
 // ===============================
@@ -671,13 +676,15 @@ async function validateDocument(document: vscode.TextDocument) {
 
     const diags: vscode.Diagnostic[] = [];
 
-    // ラベル (定義・参照・二重定義・名前の書き方)。ブロック外の命令の行だけを調べる
     const severities: Record<Severity, vscode.DiagnosticSeverity> = {
         error: vscode.DiagnosticSeverity.Error,
         warning: vscode.DiagnosticSeverity.Warning,
         information: vscode.DiagnosticSeverity.Information,
     };
-    for (const p of checkLabels(parseDocument(document))) {
+    const lines = documentLines(document);
+    const infos = parseLines(lines);
+    // ラベル (定義・参照・二重定義・名前の書き方) と #Thumb の GBA の CPU にない命令
+    for (const p of [...checkLabels(infos), ...checkThumb(lines, infos)]) {
         diags.push(new vscode.Diagnostic(
             new vscode.Range(p.line, p.start, p.line, p.end), p.message, severities[p.severity]));
     }
