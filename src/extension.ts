@@ -161,6 +161,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
     // semantic tokens emitter 準備（再生成より先に用意しておく）
     semanticTokensChangeEmitter = new vscode.EventEmitter<void>();
+    context.subscriptions.push(semanticTokensChangeEmitter);
 
     context.subscriptions.push(
         vscode.commands.registerCommand(
@@ -176,7 +177,7 @@ export async function activate(context: vscode.ExtensionContext) {
     registerCompletionProvider(context);
     registerHoverProvider(context);
     registerSemanticTokensProvider(context);
-    registerBlockAutoClose();
+    registerBlockAutoClose(context);
     registerConfigWatcher(context);
 
     // commands.csv を読み込む (未設定ならパスの設定を促す)
@@ -202,13 +203,18 @@ function registerDiagnostics(context: vscode.ExtensionContext) {
         void validateDocument(doc);
     }, 200);
 
-    vscode.workspace.onDidChangeTextDocument(event => {
-        debouncedValidate(event.document);
-    });
-
-    vscode.workspace.onDidOpenTextDocument(doc => {
-        debouncedValidate(doc);
-    });
+    context.subscriptions.push(
+        vscode.workspace.onDidChangeTextDocument(event => {
+            debouncedValidate(event.document);
+        }),
+        vscode.workspace.onDidOpenTextDocument(doc => {
+            debouncedValidate(doc);
+        }),
+        // 閉じた文書の診断を消す
+        vscode.workspace.onDidCloseTextDocument(doc => {
+            diagnostics.delete(doc.uri);
+        })
+    );
 }
 
 function registerCompletionProvider(context: vscode.ExtensionContext) {
@@ -314,7 +320,7 @@ function registerHoverProvider(context: vscode.ExtensionContext) {
 }
 
 function registerSemanticTokensProvider(context: vscode.ExtensionContext) {
-    vscode.languages.registerDocumentSemanticTokensProvider(
+    context.subscriptions.push(vscode.languages.registerDocumentSemanticTokensProvider(
         { language: "gen3script" },
         {
             onDidChangeSemanticTokens: semanticTokensChangeEmitter!.event,
@@ -328,17 +334,17 @@ function registerSemanticTokensProvider(context: vscode.ExtensionContext) {
             }
         },
         legend
-    );
+    ));
 }
 
-function registerBlockAutoClose() {
-    vscode.window.onDidChangeTextEditorSelection(event => {
+function registerBlockAutoClose(context: vscode.ExtensionContext) {
+    context.subscriptions.push(vscode.window.onDidChangeTextEditorSelection(event => {
         const editor = event.textEditor;
         if (editor.document.languageId !== "gen3script") { return; }
         lastCursorPos = editor.selection.active;
-    });
+    }));
 
-    vscode.workspace.onDidChangeTextDocument(async (event) => {
+    context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(async (event) => {
         const editor = vscode.window.activeTextEditor;
         if (!editor) { return; }
         if (editor.document !== event.document) { return; }
@@ -375,14 +381,14 @@ function registerBlockAutoClose() {
             await handleBlockAutoClose(editor, pos, "#EndThumb");
             return;
         }
-    });
+    }));
 }
 
 function registerConfigWatcher(context: vscode.ExtensionContext) {
-    vscode.workspace.onDidChangeConfiguration(async (event) => {
+    context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(async (event) => {
         if (!event.affectsConfiguration("gen3script.commandsCsvPath")) { return; }
         await reloadCsv(true);
-    });
+    }));
 }
 
 // ===============================
@@ -673,6 +679,8 @@ function findHexErrors(document: vscode.TextDocument): vscode.Diagnostic[] {
 // ===============================
 async function validateDocument(document: vscode.TextDocument) {
     if (document.languageId !== "gen3script") { return; }
+    // debounce の待ちの間に閉じた文書は診断しない (閉じたときに消した診断が戻らないように)
+    if (document.isClosed) { return; }
 
     const diags: vscode.Diagnostic[] = [];
 

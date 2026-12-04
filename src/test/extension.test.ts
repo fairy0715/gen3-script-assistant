@@ -197,6 +197,15 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         await closeEditor();
     });
 
+    test('文書を閉じると、その文書の診断を消す', async () => {
+        const editor = await openUntitled("#Thumb\n    rev r0, r0\n#EndThumb");
+        const uri = editor.document.uri;
+        assert.deepStrictEqual(await waitFor(() => diagnosticsOf(editor.document), d => d.length > 0), ["1:Error"]);
+        await closeEditor();
+        assert.strictEqual(
+            await waitFor(() => vscode.languages.getDiagnostics(uri).length, n => n === 0), 0);
+    });
+
     test('CSV を保存すると自動で読み込み直す (A1)', async () => {
         fs.appendFileSync(csvPath, "Foo,フー,\"**Foo**\",99,\r\n");
         assert.deepStrictEqual(
