@@ -9,11 +9,9 @@ import {
 } from './core';
 
 // ===============================
-// Debug logger
+// ログ (出力パネルの「Gen3 Script」)
 // ===============================
-function debug(...args: any[]) {
-    try { console.log("[DEBUG]", ...args); } catch { }
-}
+let log: vscode.LogOutputChannel | null = null;
 
 // ===============================
 // グローバル状態
@@ -132,12 +130,12 @@ async function reloadCsv(showMessage: boolean, rewatch = true): Promise<void> {
         setCommands(parseCommandsCsv(await fs.promises.readFile(csvPath, "utf8")));
     } catch (e) {
         setCommands([]);
-        debug("reloadCsv ERROR:", e);
+        log?.error(`commands.csv を読み込めません: ${csvPath}: ${e}`);
         void vscode.window.showErrorMessage(`Gen3 Script: commands.csv を読み込めません: ${csvPath}`);
         return;
     }
 
-    debug("commands.csv loaded:", cachedCommands.length);
+    log?.info(`commands.csv を読み込みました (${cachedCommands.length} 件): ${csvPath}`);
     if (showMessage) {
         void vscode.window.showInformationMessage(`commands.csv を読み込みました (${cachedCommands.length} 件)`);
     }
@@ -158,8 +156,8 @@ function getCommands(): CommandDef[] {
 // activate
 // ===============================
 export async function activate(context: vscode.ExtensionContext) {
-    debug("activate() start");
-    console.log("gen3-script extension activated.");
+    log = vscode.window.createOutputChannel("Gen3 Script", { log: true });
+    context.subscriptions.push(log);
 
     // semantic tokens emitter 準備（再生成より先に用意しておく）
     semanticTokensChangeEmitter = new vscode.EventEmitter<void>();
@@ -179,7 +177,6 @@ export async function activate(context: vscode.ExtensionContext) {
     registerHoverProvider(context);
     registerSemanticTokensProvider(context);
     registerBlockAutoClose();
-    registerEditorEvents();
     registerConfigWatcher(context);
 
     // commands.csv を読み込む (未設定ならパスの設定を促す)
@@ -191,8 +188,6 @@ export async function activate(context: vscode.ExtensionContext) {
     for (const document of vscode.workspace.textDocuments) {
         await validateDocument(document);
     }
-
-    debug("activate() end");
 }
 
 // ===============================
@@ -222,8 +217,6 @@ function registerCompletionProvider(context: vscode.ExtensionContext) {
             "gen3script",
             {
                 async provideCompletionItems(document, position) {
-                    debug("CompletionProvider called for", document.uri.toString());
-
                     const commands = getCommands();
 
                     const lineText = document.lineAt(position).text;
@@ -283,8 +276,6 @@ function registerHoverProvider(context: vscode.ExtensionContext) {
     context.subscriptions.push(
         vscode.languages.registerHoverProvider("gen3script", {
             async provideHover(document, position) {
-                debug("HoverProvider called for", document.uri.toString());
-
                 const commands = getCommands();
 
                 const line = document.lineAt(position).text;
@@ -308,14 +299,13 @@ function registerHoverProvider(context: vscode.ExtensionContext) {
                     }
                 }
 
-                if (!word) return;
+                if (!word) { return; }
 
                 // 大文字小文字を区別せずに Hover を表示
                 const lowerWord = word.toLowerCase();
                 const cmd = commands.find((c: any) => c.name.toLowerCase() === lowerWord);
                 if (cmd) {
                     const md = new vscode.MarkdownString(cmd.hover.replace(/\\n/g, "\n"));
-                    md.isTrusted = true;
                     return new vscode.Hover(md);
                 }
             }
@@ -330,21 +320,11 @@ function registerSemanticTokensProvider(context: vscode.ExtensionContext) {
             onDidChangeSemanticTokens: semanticTokensChangeEmitter!.event,
 
             async provideDocumentSemanticTokens(document) {
-                debug("provideDocumentSemanticTokens() called for", document.uri.toString());
-                console.time("[TOKENS] full build");
-                const tokens = await buildTokens(document, legend, context);
-                console.timeEnd("[TOKENS] full build");
-                debug("provideDocumentSemanticTokens() finished");
-                return tokens;
+                return buildTokens(document, legend, context);
             },
 
             async provideDocumentSemanticTokensEdits(document, previousResultId, previousTokens) {
-                debug("provideDocumentSemanticTokensEdits() called for", document.uri.toString(), "prevId =", previousResultId);
-                console.time("[TOKENS] diff build");
-                const tokens = await buildTokens(document, legend, context);
-                console.timeEnd("[TOKENS] diff build");
-                debug("provideDocumentSemanticTokensEdits() finished");
-                return tokens;
+                return buildTokens(document, legend, context);
             }
         },
         legend
@@ -354,29 +334,29 @@ function registerSemanticTokensProvider(context: vscode.ExtensionContext) {
 function registerBlockAutoClose() {
     vscode.window.onDidChangeTextEditorSelection(event => {
         const editor = event.textEditor;
-        if (editor.document.languageId !== "gen3script") return;
+        if (editor.document.languageId !== "gen3script") { return; }
         lastCursorPos = editor.selection.active;
     });
 
     vscode.workspace.onDidChangeTextDocument(async (event) => {
         const editor = vscode.window.activeTextEditor;
-        if (!editor) return;
-        if (editor.document !== event.document) return;
-        if (editor.document.languageId !== "gen3script") return;
+        if (!editor) { return; }
+        if (editor.document !== event.document) { return; }
+        if (editor.document.languageId !== "gen3script") { return; }
 
         const change = event.contentChanges[0];
-        if (!change) return;
+        if (!change) { return; }
 
-        // 改行だけを検出
+        // 改行 (と字下げ) だけを入力したときに限る。複数行の貼り付けでは補完しない
         const isNewline =
-            change.text.includes("\n") &&
+            /^\r?\n[ \t]*$/.test(change.text) &&
             change.rangeLength === 0 &&
             change.range.start.line === change.range.end.line;
 
-        if (!isNewline) return;
+        if (!isNewline) { return; }
 
         const pos = lastCursorPos;
-        if (!pos) return;
+        if (!pos) { return; }
 
         const prevLineText = editor.document.lineAt(pos.line).text.trim().toLowerCase();
 
@@ -398,69 +378,9 @@ function registerBlockAutoClose() {
     });
 }
 
-function registerEditorEvents() {
-    // g3s を開いたときに確実にハイライトを出す
-    vscode.workspace.onDidOpenTextDocument(doc => {
-        debug("onDidOpenTextDocument:", doc.fileName, "lang =", doc.languageId);
-
-        if (doc.languageId !== "gen3script") return;
-
-        // gen3script ファイルを開いた時点で、キャッシュクリアを試みる
-        // （JSON が再生成されている可能性があるため）
-        clearCommandNameCache();
-
-        let tries = 0;
-        const maxTries = 60; // 5ms × 60 = 300ms
-
-        const interval = setInterval(() => {
-            tries++;
-
-            const editor = vscode.window.visibleTextEditors.find(e => e.document === doc);
-            if (editor) {
-                debug("onDidOpenTextDocument: editor detected → fire()");
-                refreshSemanticTokens();
-                clearInterval(interval);
-                return;
-            }
-
-            if (tries >= maxTries) {
-                debug("onDidOpenTextDocument: editor not found, giving up");
-                clearInterval(interval);
-            }
-        }, 5);
-    });
-
-    vscode.window.onDidChangeActiveTextEditor(editor => {
-        debug("onDidChangeActiveTextEditor:", editor?.document.fileName, "lang =", editor?.document.languageId);
-
-        if (!editor) return;
-
-        if (editor.document.languageId === "gen3script") {
-            debug("onDidChangeActiveTextEditor: scheduling fire()");
-            // キャッシュをクリアして再読み込みを強制
-            clearCommandNameCache();
-            setTimeout(() => {
-                debug("onDidChangeActiveTextEditor: fire()");
-                refreshSemanticTokens();
-            }, 50);
-        }
-    });
-
-    // 起動時にすでに gen3script が開かれている場合の遅延 fire
-    const active = vscode.window.activeTextEditor;
-    if (active && active.document.languageId === "gen3script") {
-        debug("activate: active editor is gen3script → delayed fire()");
-        clearCommandNameCache();
-        setTimeout(() => {
-            debug("activate: delayed forced fire()");
-            refreshSemanticTokens();
-        }, 300);
-    }
-}
-
 function registerConfigWatcher(context: vscode.ExtensionContext) {
     vscode.workspace.onDidChangeConfiguration(async (event) => {
-        if (!event.affectsConfiguration("gen3script.commandsCsvPath")) return;
+        if (!event.affectsConfiguration("gen3script.commandsCsvPath")) { return; }
         await reloadCsv(true);
     });
 }
@@ -490,18 +410,15 @@ function parseDocument(document: vscode.TextDocument): LineInfo[] {
 }
 
 // ===============================
-// トークン生成共通関数（計測付き）
+// トークン生成共通関数
 // ===============================
 async function buildTokens(
     document: vscode.TextDocument,
     legend: vscode.SemanticTokensLegend,
     context: vscode.ExtensionContext
 ) {
-    debug("buildTokens() start for", document.uri.toString());
-
     const commands = getCommands();
 
-    console.time("[TOKENS] buildTokens loop");
     const builder = new vscode.SemanticTokensBuilder(legend);
     const infos = parseDocument(document);
 
@@ -524,12 +441,8 @@ async function buildTokens(
             }
         }
     });
-    console.timeEnd("[TOKENS] buildTokens loop");
 
-    const tokens = builder.build();
-    debug("buildTokens: built token data length =", (tokens as any)?.data?.length ?? "n/a");
-
-    return tokens;
+    return builder.build();
 }
 
 // ===============================
@@ -754,7 +667,7 @@ function findHexErrors(document: vscode.TextDocument): vscode.Diagnostic[] {
 // 診断（未定義ラベル検出）
 // ===============================
 async function validateDocument(document: vscode.TextDocument) {
-    if (document.languageId !== "gen3script") return;
+    if (document.languageId !== "gen3script") { return; }
 
     const diags: vscode.Diagnostic[] = [];
 
@@ -810,7 +723,6 @@ async function handleBlockAutoClose(
 // deactivate
 // ===============================
 export function deactivate() {
-    debug("deactivate()");
     csvWatcher?.dispose();
     csvWatcher = null;
     if (csvReloadTimer) {

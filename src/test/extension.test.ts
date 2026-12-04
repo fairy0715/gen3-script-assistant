@@ -70,7 +70,27 @@ function diagnosticsOf(doc: vscode.TextDocument): string[] {
         .sort();
 }
 
-const ALL_COMMANDS = ["#EndText", "#Org", "#Raw", "#Text", "End", "Goto", "Wait"];
+/** 内容を入れた無題の .g3s を開き、カーソルを最後に置く */
+async function openUntitled(content: string): Promise<vscode.TextEditor> {
+    const doc = await vscode.workspace.openTextDocument({ language: "gen3script", content });
+    const editor = await vscode.window.showTextDocument(doc);
+    const end = doc.lineAt(doc.lineCount - 1).range.end;
+    editor.selection = new vscode.Selection(end, end);
+    await sleep(100);   // 拡張がカーソル位置を受け取るまで待つ
+    return editor;
+}
+
+/** 改行を LF に揃えた文書の内容 */
+function textOf(editor: vscode.TextEditor): string {
+    return editor.document.getText().replace(/\r\n/g, "\n");
+}
+
+/** 無題の文書を保存せずに閉じる */
+async function closeEditor() {
+    await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+}
+
+const ALL_COMMANDS =["#EndText", "#Org", "#Raw", "#Text", "End", "Goto", "Wait"];
 
 suite('拡張機能 (テスト用の VS Code で動かす)', () => {
     let sample: vscode.TextDocument;
@@ -123,6 +143,25 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
             .map(c => typeof c === "string" ? c : c.value).join("\n");
         // CSV の \\n は「\ + 改行」(Markdown の行末の \ は改行) になる
         assert.match(text, /\*\*Wait\*\* \[フレーム数\]\\\n指定したフレーム数だけ待つ/);
+        // CSV の内容からコマンドのリンクを実行できないようにする
+        assert.ok(hovers.flatMap(h => h.contents)
+            .every(c => typeof c === "string" || !(c as vscode.MarkdownString).isTrusted));
+    });
+
+    test('#Text のあとで改行すると #EndText を補う', async () => {
+        const editor = await openUntitled("#Text");
+        await vscode.commands.executeCommand("type", { text: "\n" });
+        assert.strictEqual(
+            await waitFor(() => textOf(editor), t => t.includes("#EndText")), "#Text\n\n#EndText");
+        await closeEditor();
+    });
+
+    test('#Text の行末に複数行を貼り付けても #EndText を補わない (B4)', async () => {
+        const editor = await openUntitled("#Text");
+        await editor.edit(edit => edit.insert(new vscode.Position(0, 5), "\nあ\nい"));
+        await sleep(300);
+        assert.strictEqual(textOf(editor), "#Text\nあ\nい");
+        await closeEditor();
     });
 
     test('命令と #Text ブロックの中身に色を付ける (行頭が // の行は付けない)', async () => {
