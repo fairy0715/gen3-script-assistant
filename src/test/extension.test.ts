@@ -96,6 +96,14 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         assert.strictEqual(sample.languageId, "gen3script");
     });
 
+    test('起動前に開いていた文書も、編集しなくても診断する (表示していない文書も含む)', async () => {
+        // other.g3s はエディターに表示していない
+        assert.deepStrictEqual(await waitFor(() => diagnosticsOf(other), d => d.length > 0), ["0:Warning"]);
+        assert.deepStrictEqual(
+            await waitFor(() => diagnosticsOf(sample), d => d.length >= 4),
+            ["0:Information", "2:Warning", "4:Warning", "7:Error"]);
+    });
+
     test('パスが未設定のときは命令がない (色はブロックの開始・終了と中身だけ)', async () => {
         assert.deepStrictEqual(await completionNames(sample), []);
         assert.deepStrictEqual(await tokens(sample),

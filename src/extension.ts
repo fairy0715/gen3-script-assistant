@@ -186,10 +186,10 @@ export async function activate(context: vscode.ExtensionContext) {
     await reloadCsv(false);
 
     // activate 時点で既に開かれている gen3script ファイルも診断する
-    for (const editor of vscode.window.visibleTextEditors) {
-        if (editor.document.languageId === "gen3script") {
-            await validateDocument(editor.document);
-        }
+    // (.g3s を開いたことで起動したときは、まだエディターに表示されていないことがあるので、
+    //  表示中のエディターではなく開いているすべての文書を見る)
+    for (const document of vscode.workspace.textDocuments) {
+        await validateDocument(document);
     }
 
     debug("activate() end");
