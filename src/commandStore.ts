@@ -4,15 +4,22 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
-import { parseCommandsCsv, CommandDef } from './core';
+import { parseCommandsCsv, parseCharTableCsv, CommandDef, CharTables, EMPTY_TABLES } from './core';
+
+/** commands.csv と同じフォルダにある文字表・点字表のファイル名 */
+const TABLE_FILES: Record<keyof CharTables, string> = {
+    text: "character_j.csv",
+    braille: "braille_j.csv",
+};
 
 /**
- * commands.csv から読み込んだ命令の一覧。
+ * commands.csv から読み込んだ命令の一覧と、同じフォルダの文字表・点字表。
  * - CSV のパスは設定 (gen3script.commandsCsvPath) から決める
  * - CSV が変わったら読み込み直し、onDidChange で知らせる (色分けの更新などはこれを受けて行う)
  */
 export class CommandStore implements vscode.Disposable {
     private list: CommandDef[] = [];
+    private charTables: CharTables = EMPTY_TABLES;
     private byName = new Map<string, CommandDef>();     // 命令名 (小文字) → 命令
     private nameSet = new Set<string>();                // 命令名 (小文字)
     private readonly changeEmitter = new vscode.EventEmitter<void>();
@@ -28,6 +35,11 @@ export class CommandStore implements vscode.Disposable {
     /** 読み込み済みの命令の一覧 */
     get commands(): readonly CommandDef[] {
         return this.list;
+    }
+
+    /** #Text 用の文字表と #Braille 用の点字表 (補完とホバーに使う) */
+    get tables(): CharTables {
+        return this.charTables;
     }
 
     /** 命令名 (小文字) の一覧 */
@@ -52,7 +64,7 @@ export class CommandStore implements vscode.Disposable {
         }
 
         if (!csvPath) {
-            this.set([]);
+            this.set([], EMPTY_TABLES);
             const openSettings = "設定を開く";
             void vscode.window.showWarningMessage(
                 "Gen3 Script: commands.csv のパスを設定してください (gen3-script-compiler の data/commands.csv)",
@@ -65,14 +77,17 @@ export class CommandStore implements vscode.Disposable {
             return;
         }
 
+        let commands: CommandDef[];
         try {
-            this.set(parseCommandsCsv(await fs.promises.readFile(csvPath, "utf8")));
+            commands = parseCommandsCsv(await fs.promises.readFile(csvPath, "utf8"));
         } catch (e) {
-            this.set([]);
+            this.set([], EMPTY_TABLES);
             this.log.error(`commands.csv を読み込めません: ${csvPath}: ${e}`);
             void vscode.window.showErrorMessage(`Gen3 Script: commands.csv を読み込めません: ${csvPath}`);
             return;
         }
+        const tables = await this.loadTables(path.dirname(csvPath));
+        this.set(commands, tables);
 
         this.log.info(`commands.csv を読み込みました (${this.list.length} 件): ${csvPath}`);
         if (showMessage) {
@@ -90,8 +105,39 @@ export class CommandStore implements vscode.Disposable {
         this.changeEmitter.dispose();
     }
 
-    private set(commands: CommandDef[]) {
+    /**
+     * folder の文字表・点字表を読む。読めない表・前の形式の表は空にして知らせる
+     * (補完とホバーに文字が出なくなるだけで、命令は使える)
+     */
+    private async loadTables(folder: string): Promise<CharTables> {
+        const tables: Record<keyof CharTables, CommandDef[]> = { text: [], braille: [] };
+        const problems: string[] = [];
+        for (const kind of Object.keys(TABLE_FILES) as (keyof CharTables)[]) {
+            const tablePath = path.join(folder, TABLE_FILES[kind]);
+            try {
+                const rows = parseCharTableCsv(await fs.promises.readFile(tablePath, "utf8"));
+                if (rows === null) {
+                    problems.push(`${TABLE_FILES[kind]} が前の形式です (gen3-script-compiler を新しくしてください)`);
+                    this.log.warn(`前の形式の表は読みません (見出しの行 name,detail,hover,opcode がない): ${tablePath}`);
+                } else {
+                    tables[kind] = rows;
+                    this.log.info(`${TABLE_FILES[kind]} を読み込みました (${rows.length} 件): ${tablePath}`);
+                }
+            } catch (e) {
+                problems.push(`${TABLE_FILES[kind]} を読み込めません`);
+                this.log.warn(`${TABLE_FILES[kind]} を読み込めません: ${tablePath}: ${e}`);
+            }
+        }
+        if (problems.length > 0) {
+            void vscode.window.showWarningMessage(
+                `Gen3 Script: ${problems.join("。")}。#Text / #Braille の中の補完とホバーに文字が出ません`);
+        }
+        return tables;
+    }
+
+    private set(commands: CommandDef[], tables: CharTables) {
         this.list = commands;
+        this.charTables = tables;
         this.byName = new Map();
         for (const cmd of commands) {
             const key = cmd.name.toLowerCase();
@@ -103,15 +149,16 @@ export class CommandStore implements vscode.Disposable {
         this.changeEmitter.fire();
     }
 
-    /** CSV が変わったら読み込み直す (保存の途中で何度も呼ばれるので少し待つ) */
+    /** CSV (commands.csv と文字表・点字表) が変わったら読み込み直す (保存の途中で何度も呼ばれるので少し待つ) */
     private watch(csvPath: string) {
         this.watcher?.dispose();
         this.watcher = null;
         if (!csvPath) {
             return;
         }
+        const files = [path.basename(csvPath), ...Object.values(TABLE_FILES)];
         this.watcher = vscode.workspace.createFileSystemWatcher(
-            new vscode.RelativePattern(vscode.Uri.file(path.dirname(csvPath)), path.basename(csvPath)));
+            new vscode.RelativePattern(vscode.Uri.file(path.dirname(csvPath)), `{${files.join(",")}}`));
         const schedule = () => {
             if (this.reloadTimer) {
                 clearTimeout(this.reloadTimer);

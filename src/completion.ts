@@ -7,9 +7,9 @@ import { CommandStore } from './commandStore';
 import { documentLines } from './documentLines';
 
 // ===============================
-// 補完 (commands.csv の命令)
+// 補完 (commands.csv の命令と、文字表・点字表の文字)
 // ===============================
-// 命令の行では命令だけ、#Text / #Braille の中ではそのブロック用の文字 ([Player]・\n など) と
+// 命令の行では命令だけ、#Text / #Braille の中では文字表・点字表の detail のある文字 ([Player]・\n・[数符] など) と
 // ブロックを閉じる命令だけを出す。コメントの中では出さない
 export function registerCompletionProvider(context: vscode.ExtensionContext, store: CommandStore) {
     context.subscriptions.push(
@@ -19,7 +19,7 @@ export function registerCompletionProvider(context: vscode.ExtensionContext, sto
                 async provideCompletionItems(document, position) {
                     const lines = documentLines(document).slice(0, position.line + 1);
                     const place = completionPlace(lines, position.line, position.character);
-                    const commands = completionCommands(store.commands, place);
+                    const commands = completionCommands(store.commands, place, store.tables);
 
                     const lineText = document.lineAt(position).text;
                     const prefix = lineText.slice(0, position.character);

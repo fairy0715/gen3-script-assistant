@@ -15,12 +15,13 @@
 
 - 命令の簡単な説明を補完候補に表示
 - `text` と入力しても `#Text` を補完
-- `#Text` の中では `[Player]`・`\n` などのテキスト用の候補と `#EndText` だけ、`#Braille` の中では点字用の候補と `#EndBraille` だけ、`#Thumb` の中では `#EndThumb` だけを出します。ブロックの外では命令だけを出します  
-  (テキスト用・点字用は、commands.csv の説明が `[テキスト用]`・`[点字用]` で始まる行です)
+- `#Text` の中では `[Player]`・`\n` などの文字と `#EndText` だけ、`#Braille` の中では `[数符]` などの点字と `#EndBraille` だけ、`#Thumb` の中では `#EndThumb` だけを出します。ブロックの外では命令だけを出します  
+  (文字・点字は、commands.csv と同じフォルダの `character_j.csv`・`braille_j.csv` のうち、説明 (`detail`) のある行です。説明書にない点字には「（非推奨）」が付きます)
 
 ### 🔹 ホバー表示
 
 - 命令の詳細な説明を表示
+- `#Text` / `#Braille` の中では、`[Player]`・`\n`・`[数符]` などの説明とバイト列を表示
 
 ### 🔹 ハイライト
 
@@ -60,6 +61,7 @@
 例: `C:\Users\user\gen3-script-compiler\data\commands.csv`
 
 - 相対パスは、開いているワークスペースのフォルダが基準になります (ワークスペースの設定にも書けます)
+- 文字表・点字表 (`character_j.csv`・`braille_j.csv`) は、commands.csv と同じフォルダから読みます (gen3-script-compiler の `data` フォルダにあります)
 - CSV を保存すると自動で読み込み直します。手動で読み込み直すときは、コマンドパレットから `gen3script.reloadCSV` を実行してください
 
 ### スクリプトの書き方

@@ -1,0 +1,6 @@
+name,detail,hover,opcode
+#結合テスト用の文字表 (commands.csv と同じフォルダから読む)
+
+あ,,,01
+[Player],プレイヤー名,"**[Player]**\\nプレイヤー名を表示する",FD 01
+\n,改行,"**改行**\\n改行を行う",FE

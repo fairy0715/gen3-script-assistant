@@ -3,9 +3,11 @@
 
 import * as vscode from 'vscode';
 import { CommandStore } from './commandStore';
+import { completionPlace, tableEntryAt } from './core';
+import { documentLines } from './documentLines';
 
 // ===============================
-// ホバー (commands.csv の説明)
+// ホバー (commands.csv の説明と、文字表・点字表の説明)
 // ===============================
 export function registerHoverProvider(context: vscode.ExtensionContext, store: CommandStore) {
     context.subscriptions.push(
@@ -13,10 +15,22 @@ export function registerHoverProvider(context: vscode.ExtensionContext, store: C
             async provideHover(document, position) {
                 const line = document.lineAt(position).text;
 
-                // コメント内ならホバーを無効化
-                const commentIndex = line.indexOf("//");
-                if (commentIndex !== -1 && position.character > commentIndex) {
-                    return; // ホバーなし
+                // #Text / #Braille の中身では、文字表・点字表の文字 ([Player]・\n・[数符] など) の説明
+                const lines = documentLines(document).slice(0, position.line + 1);
+                const place = completionPlace(lines, position.line, position.character);
+                if (place === "none") {
+                    return; // コメント
+                }
+                if (place === "text" || place === "braille") {
+                    const entry = tableEntryAt(line, position.character, store.tables[place]);
+                    if (entry) {
+                        const md = new vscode.MarkdownString(entry.hover.replace(/\\n/g, "\n"));
+                        if (entry.opcode) {
+                            md.appendMarkdown(`\n\nバイト列: \`${entry.opcode.trim()}\``);
+                        }
+                        return new vscode.Hover(md);
+                    }
+                    return;
                 }
 
                 const regex = /[^\s]+/g;

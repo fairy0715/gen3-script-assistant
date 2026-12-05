@@ -148,6 +148,33 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
             .every(c => typeof c === "string" || !(c as vscode.MarkdownString).isTrusted));
     });
 
+    test('#Text / #Braille の中は、同じフォルダの文字表・点字表の detail のある文字を補完する', async () => {
+        let editor = await openUntitled("#Text\n");
+        assert.deepStrictEqual(
+            await waitFor(() => completionNames(editor.document), names => names.length > 0),
+            ["#EndText", "[Player]", "\\n"]);
+        await closeEditor();
+        // テスト用の commands.csv には #EndBraille がない
+        editor = await openUntitled("#Braille\n");
+        assert.deepStrictEqual(
+            await waitFor(() => completionNames(editor.document), names => names.length > 0), ["[数符]", "[濁点]"]);
+        await closeEditor();
+    });
+
+    test('#Text の中では、文字表の説明とバイト列をホバーに出す', async () => {
+        const editor = await openUntitled("#Text\nあ[Player]\n#EndText");
+        const hoverText = async (character: number) => {
+            const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
+                "vscode.executeHoverProvider", editor.document.uri, new vscode.Position(1, character));
+            return hovers.flatMap(h => h.contents).map(c => typeof c === "string" ? c : c.value).join("\n");
+        };
+        const text = await hoverText(3);
+        assert.match(text, /プレイヤー名を表示する/);
+        assert.match(text, /FD 01/);
+        assert.strictEqual(await hoverText(0), "");   // hover のない文字
+        await closeEditor();
+    });
+
     test('#Text のあとで改行すると #EndText を補う', async () => {
         const editor = await openUntitled("#Text");
         await vscode.commands.executeCommand("type", { text: "\n" });

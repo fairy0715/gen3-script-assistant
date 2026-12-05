@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {
     parseLines, checkLabels, checkThumb, findCommandSpans, parseCommandsCsv, debounceByKey, Problem,
-    completionPlace, completionCommands, CommandDef,
+    completionPlace, completionCommands, CommandDef, parseCharTableCsv, tableEntryAt, CharTables,
 } from '../core';
 
 const COMMANDS = new Set(["#org", "#static", "#text", "#endtext", "#braille", "#endbraille",
@@ -259,10 +259,65 @@ suite('parseCommandsCsv (A1: commands.csv を直接読む)', () => {
         const rows = parseCommandsCsv(fs.readFileSync(csvPath, "utf8"));
         const names = rows.map(r => r.name);
         assert.ok(rows.length > 200);
-        for (const name of ["#Static", "#Org", "#Text", "#Thumb", "Wait", "End", "[Player]", "\\n"]) {
+        for (const name of ["#Static", "#Org", "#Text", "#Thumb", "Wait", "End"]) {
             assert.ok(names.includes(name), name);
         }
         assert.ok(rows.every(r => r.hover !== undefined && r.detail !== undefined));
+    });
+});
+
+suite('parseCharTableCsv / tableEntryAt (文字表・点字表)', () => {
+    test('name,detail,hover,opcode の形式を読む。列は見出しの名前で探す。文字のスペースは残す', () => {
+        const rows = parseCharTableCsv([
+            "﻿opcode,name,detail,hover",
+            "#コメント",
+            "01,あ,,",
+            "FD 01,[Player],プレイヤー名,\"**[Player]**\\\\nプレイヤー名を表示する\"",
+            "00,\" \",,",
+        ].join("\r\n"))!;
+        assert.deepStrictEqual(rows.map(r => [r.name, r.opcode]), [["あ", "01"], ["[Player]", "FD 01"], [" ", "00"]]);
+        assert.strictEqual(rows[1].detail, "プレイヤー名");
+    });
+
+    test('前の形式 (16進,文字) は null。空の表は空の一覧', () => {
+        assert.strictEqual(parseCharTableCsv("#code,character\n01,あ\nFD 01,[Player]\n"), null);
+        assert.deepStrictEqual(parseCharTableCsv("#コメントだけ\n"), []);
+    });
+
+    test('カーソルの位置にある、hover のある文字を返す (重なるときは長いほう)', () => {
+        const entries: CommandDef[] = [
+            { name: "\\n", hover: "改行" }, { name: "[Player]", hover: "プレイヤー名" },
+            { name: "あ", hover: "" }, { name: "[", hover: "かっこ" },
+        ];
+        const line = "あ[Player]\\n";
+        assert.strictEqual(tableEntryAt(line, 0, entries), undefined);          // hover のない文字
+        assert.strictEqual(tableEntryAt(line, 1, entries)?.name, "[Player]");   // [ より長い [Player]
+        assert.strictEqual(tableEntryAt(line, 8, entries)?.name, "[Player]");
+        assert.strictEqual(tableEntryAt(line, 9, entries)?.name, "\\n");
+        assert.strictEqual(tableEntryAt(line, 11, entries), undefined);         // 行末
+    });
+
+    test('compiler の文字表・点字表をすべて読める (隣のフォルダにあるとき)', function () {
+        const dataDir = path.join(__dirname, "..", "..", "..", "gen3-script-compiler", "data");
+        if (!fs.existsSync(path.join(dataDir, "braille_j.csv"))) {
+            this.skip();
+        }
+        const read = (file: string) => parseCharTableCsv(fs.readFileSync(path.join(dataDir, file), "utf8"))!;
+        const detailOf = (rows: CommandDef[], name: string) => rows.find(r => r.name === name)?.detail;
+        const text = read("character_j.csv");
+        const braille = read("braille_j.csv");
+        assert.ok(text.length > 300 && braille.length > 300);
+        for (const name of ["[Player]", "[Rival]", "[Text00]", "[カーソル]", "\\l", "\\p", "\\n"]) {
+            assert.ok(detailOf(text, name), name);
+        }
+        for (const name of ["[数符]", "[つなぎ符]", "[外字符]", "[大文字符]", "[二重大文字符]", "[外国語引用符(開)]"]) {
+            assert.ok(detailOf(braille, name), name);
+        }
+        for (const name of ["[濁点]", "[半濁点]", "[小数点(.)]", "[位取り点(,)]", "、", "!"]) {
+            assert.ok(detailOf(braille, name)?.startsWith("（非推奨）"), name);
+        }
+        assert.strictEqual(detailOf(text, "あ"), "");   // 普通の文字は補完に出さない
+        assert.ok(braille.some(r => r.name === " " && r.opcode === "00"));
     });
 });
 
@@ -304,12 +359,16 @@ suite('completionPlace / completionCommands (2-7: ブロック内の補完)', ()
     const cmd = (name: string, detail = ""): CommandDef => ({ name, detail });
     const commands = [
         cmd("#Text"), cmd("#EndText"), cmd("#EndBraille"), cmd("#EndThumb"), cmd("Wait", "ウェイト"),
-        cmd("[Player]", "[テキスト用]プレイヤー名"), cmd("\\n", "[テキスト用]改行"), cmd("[数符]", "[点字用]数符"),
     ];
+    // detail が空の行 (あ・ろ) は補完に出さない
+    const tables: CharTables = {
+        text: [cmd("あ"), cmd("[Player]", "プレイヤー名"), cmd("\\n", "改行")],
+        braille: [cmd("ろ"), cmd("[数符]", "数符"), cmd("[濁点]", "（非推奨）濁点")],
+    };
     const names = (line: number, character = 0) =>
-        completionCommands(commands, completionPlace(doc, line, character)).map(c => c.name);
+        completionCommands(commands, completionPlace(doc, line, character), tables).map(c => c.name);
 
-    test('命令の行は命令だけ (テキスト用・点字用は出さない)。// より後ろは出さない', () => {
+    test('命令の行は命令だけ (文字表・点字表の文字は出さない)。// より後ろは出さない', () => {
         assert.deepStrictEqual(names(0, 3), ["#Text", "#EndText", "#EndBraille", "#EndThumb", "Wait"]);
         assert.deepStrictEqual(names(0, 10), []);
         assert.deepStrictEqual(names(1, 3), names(0, 3));     // ブロックの開始の行も命令の行
@@ -317,7 +376,7 @@ suite('completionPlace / completionCommands (2-7: ブロック内の補完)', ()
         assert.deepStrictEqual(names(4, 3), names(0, 3));     // 終了の行も
     });
 
-    test('#Text の中はテキスト用と #EndText だけ。行の途中の // は文字なので出す', () => {
+    test('#Text の中は #EndText と、文字表の detail のある文字だけ。行の途中の // は文字なので出す', () => {
         assert.deepStrictEqual(names(2, 0), ["#EndText", "[Player]", "\\n"]);
         assert.deepStrictEqual(names(2, 7), ["#EndText", "[Player]", "\\n"]);
     });
@@ -326,8 +385,8 @@ suite('completionPlace / completionCommands (2-7: ブロック内の補完)', ()
         assert.deepStrictEqual(names(3, 5), []);
     });
 
-    test('#Braille の中は点字用と #EndBraille だけ', () => {
-        assert.deepStrictEqual(names(6), ["#EndBraille", "[数符]"]);
+    test('#Braille の中は #EndBraille と、点字表の detail のある文字だけ (非推奨も出す)', () => {
+        assert.deepStrictEqual(names(6), ["#EndBraille", "[数符]", "[濁点]"]);
     });
 
     test('#Thumb の中は #EndThumb だけ', () => {

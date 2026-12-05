@@ -44,12 +44,17 @@ export type CommandDef = Record<string, string> & { name: string };
  * - "..." の中の , と "" (引用符そのもの) に対応する
  */
 export function parseCommandsCsv(text: string): CommandDef[] {
+    return parseCsvWithHeader(text)?.rows ?? [];
+}
+
+/** 空行とコメントを除いた最初の行を見出しとして読む。行がなければ null */
+function parseCsvWithHeader(text: string): { headers: string[]; rows: CommandDef[] } | null {
     const lines = text.replace(/^﻿/, "").split(/\r?\n/).filter(line => {
         const trimmed = line.trim();
         return trimmed !== "" && !trimmed.startsWith("#");
     });
     if (lines.length === 0) {
-        return [];
+        return null;
     }
 
     const splitRow = (line: string): string[] => {
@@ -75,7 +80,7 @@ export function parseCommandsCsv(text: string): CommandDef[] {
     };
 
     const headers = splitRow(lines[0]).map(h => h.trim());
-    return lines.slice(1)
+    const rows = lines.slice(1)
         .map(line => {
             const values = splitRow(line);
             const row: Record<string, string> = {};
@@ -85,6 +90,48 @@ export function parseCommandsCsv(text: string): CommandDef[] {
             return row as CommandDef;
         })
         .filter(row => row.name);
+    return { headers, rows };
+}
+
+// ===============================
+// 文字表・点字表 (character_j.csv / braille_j.csv)
+// ===============================
+
+/** #Text 用の文字表と #Braille 用の点字表の行 (name が文字、opcode がバイト列。形式は commands.csv と同じ) */
+export type CharTables = Record<"text" | "braille", readonly CommandDef[]>;
+
+export const EMPTY_TABLES: CharTables = { text: [], braille: [] };
+
+/**
+ * 文字表・点字表の中身を読む。形式は commands.csv と同じく見出しの行のある name,detail,hover,opcode。
+ * 見出しに name がない表 (コンパイラの前の形式「16進,文字」) は null
+ */
+export function parseCharTableCsv(text: string): CommandDef[] | null {
+    const table = parseCsvWithHeader(text);
+    if (table === null) {
+        return [];
+    }
+    return table.headers.includes("name") ? table.rows : null;
+}
+
+/**
+ * line の character 列にある、表の文字 ([Player]・\n など。hover のある行だけ)。
+ * 重なるときは長いほう (同じ長さなら表の先の行)
+ */
+export function tableEntryAt(line: string, character: number, entries: readonly CommandDef[]): CommandDef | undefined {
+    let found: CommandDef | undefined;
+    for (const entry of entries) {
+        if (!entry.hover || (found && entry.name.length <= found.name.length)) {
+            continue;
+        }
+        for (let start = line.indexOf(entry.name); start !== -1; start = line.indexOf(entry.name, start + 1)) {
+            if (start <= character && character < start + entry.name.length) {
+                found = entry;
+                break;
+            }
+        }
+    }
+    return found;
 }
 
 // ===============================
@@ -202,35 +249,25 @@ export function completionPlace(lines: string[], line: number, character: number
 }
 
 /**
- * commands.csv の行が、どのブロックの中で使うものか。
- * 説明 (detail) が [テキスト用] なら #Text、[点字用] なら #Braille、それ以外は命令 (null)
- */
-export function commandBlock(cmd: CommandDef): "text" | "braille" | null {
-    const detail = cmd.detail ?? "";
-    if (detail.startsWith("[テキスト用]")) {
-        return "text";
-    }
-    if (detail.startsWith("[点字用]")) {
-        return "braille";
-    }
-    return null;
-}
-
-/**
  * 補完の候補にする行。
- * - 命令の行: 命令だけ ([Player]・\n などのテキスト用・点字用は出さない)
- * - #Text / #Braille の中身: そのブロック用の文字と、ブロックを閉じる命令 (#EndText / #EndBraille)
+ * - 命令の行: commands.csv の命令
+ * - #Text / #Braille の中身: ブロックを閉じる命令 (#EndText / #EndBraille) と、
+ *   文字表・点字表の detail のある行 ([Player]・\n・[数符] など。detail が空の普通の文字は出さない)
  * - #Thumb の中身: #EndThumb だけ (中はアセンブリ)
  */
-export function completionCommands(commands: readonly CommandDef[], place: CompletionPlace): CommandDef[] {
+export function completionCommands(
+    commands: readonly CommandDef[], place: CompletionPlace, tables: CharTables = EMPTY_TABLES): CommandDef[] {
     if (place === "none") {
         return [];
     }
     if (place === "code") {
-        return commands.filter(cmd => commandBlock(cmd) === null);
+        return [...commands];
     }
-    return commands.filter(cmd =>
-        cmd.name.toLowerCase() === BLOCK_ENDS[place] || (place !== "thumb" && commandBlock(cmd) === place));
+    const end = commands.filter(cmd => cmd.name.toLowerCase() === BLOCK_ENDS[place]);
+    if (place === "thumb") {
+        return end;
+    }
+    return [...end, ...tables[place].filter(entry => (entry.detail ?? "").trim() !== "")];
 }
 
 // ===============================
