@@ -224,6 +224,21 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         await closeEditor();
     });
 
+    test('診断: 説明に（非推奨）とある点字を警告する。設定で切り替えられる (既定は警告する)', async () => {
+        const editor = await openUntitled("#Braille\n[数符][濁点]\n#EndBraille");
+        const config = () => vscode.workspace.getConfiguration("gen3script");
+        assert.strictEqual(config().get("warnDeprecated"), true);
+        const messages = () => vscode.languages.getDiagnostics(editor.document.uri)
+            .map(d => `${d.range.start.line}:${d.range.start.character}:${vscode.DiagnosticSeverity[d.severity]}:${d.message}`);
+        assert.deepStrictEqual(await waitFor(messages, m => m.length > 0),
+            ["1:4:Warning:\"[濁点]\" は非推奨の点字です (濁点)"]);
+        await config().update("warnDeprecated", false, vscode.ConfigurationTarget.Workspace);
+        assert.deepStrictEqual(await waitFor(messages, m => m.length === 0), []);
+        await config().update("warnDeprecated", undefined, vscode.ConfigurationTarget.Workspace);
+        assert.strictEqual((await waitFor(messages, m => m.length > 0)).length, 1);
+        await closeEditor();
+    });
+
     test('文書を閉じると、その文書の診断を消す', async () => {
         const editor = await openUntitled("#Thumb\n    rev r0, r0\n#EndThumb");
         const uri = editor.document.uri;

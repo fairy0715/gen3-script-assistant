@@ -31,7 +31,7 @@ export async function activate(context: vscode.ExtensionContext) {
     );
 
     // 各種機能登録
-    const validateDocument = registerDiagnostics(context);
+    const validateDocument = registerDiagnostics(context, store);
     registerCompletionProvider(context, store);
     registerHoverProvider(context, store);
     registerSemanticTokensProvider(context, store);

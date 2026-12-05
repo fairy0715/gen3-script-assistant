@@ -2,8 +2,14 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 import * as vscode from 'vscode';
-import { parseLines, checkLabels, checkThumb, debounceByKey, Severity } from './core';
+import { parseLines, checkLabels, checkThumb, checkDeprecated, debounceByKey, Severity } from './core';
 import { documentLines } from './documentLines';
+import { CommandStore } from './commandStore';
+
+/** 設定: 非推奨の命令・文字を警告するか (既定はする) */
+function warnDeprecated(document: vscode.TextDocument): boolean {
+    return vscode.workspace.getConfiguration("gen3script", document).get<boolean>("warnDeprecated", true);
+}
 
 // ===============================
 // 文書ごとの debounce
@@ -18,7 +24,8 @@ function debounceByDocument(fn: (doc: vscode.TextDocument) => void, delay: numbe
 // 診断の登録
 // ===============================
 /** 診断を登録し、1つの文書を診断する関数を返す (起動時に開いている文書の診断に使う) */
-export function registerDiagnostics(context: vscode.ExtensionContext): (document: vscode.TextDocument) => Promise<void> {
+export function registerDiagnostics(
+    context: vscode.ExtensionContext, store: CommandStore): (document: vscode.TextDocument) => Promise<void> {
     const diagnostics = vscode.languages.createDiagnosticCollection("gen3script");
     context.subscriptions.push(diagnostics);
 
@@ -39,8 +46,13 @@ export function registerDiagnostics(context: vscode.ExtensionContext): (document
         };
         const lines = documentLines(document);
         const infos = parseLines(lines);
-        // ラベル (定義・参照・二重定義・名前の書き方) と #Thumb の GBA の CPU にない命令
-        for (const p of [...checkLabels(infos), ...checkThumb(lines, infos)]) {
+        // ラベル (定義・参照・二重定義・名前の書き方) と #Thumb の GBA の CPU にない命令、
+        // 説明に「（非推奨）」とある命令・文字 (設定で切り替える)
+        const problems = [...checkLabels(infos), ...checkThumb(lines, infos)];
+        if (warnDeprecated(document)) {
+            problems.push(...checkDeprecated(lines, infos, store.commands, store.tables));
+        }
+        for (const p of problems) {
             diags.push(new vscode.Diagnostic(
                 new vscode.Range(p.line, p.start, p.line, p.end), p.message, severities[p.severity]));
         }
@@ -66,6 +78,15 @@ export function registerDiagnostics(context: vscode.ExtensionContext): (document
         // 閉じた文書の診断を消す
         vscode.workspace.onDidCloseTextDocument(doc => {
             diagnostics.delete(doc.uri);
+        }),
+        // CSV を読み込み直したときと、非推奨の警告の設定を変えたときは、開いている文書を診断し直す
+        store.onDidChange(() => {
+            vscode.workspace.textDocuments.forEach(doc => debouncedValidate(doc));
+        }),
+        vscode.workspace.onDidChangeConfiguration(event => {
+            if (event.affectsConfiguration("gen3script.warnDeprecated")) {
+                vscode.workspace.textDocuments.forEach(doc => debouncedValidate(doc));
+            }
         })
     );
 

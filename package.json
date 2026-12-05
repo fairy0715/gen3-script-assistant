@@ -29,6 +29,11 @@
           "default": "",
           "description": "gen3-script-compiler のフォルダ (compiler.py と data フォルダがある所。相対パスはワークスペースのフォルダが基準)。data の commands.csv・文字表 (character_j.csv)・点字表 (braille_j.csv) を読みます。CSV を保存すると自動で読み込み直します",
           "scope": "machine-overridable"
+        },
+        "gen3script.warnDeprecated": {
+          "type": "boolean",
+          "default": true,
+          "description": "説明 (detail) に「（非推奨）」とある命令 (commands.csv)・文字 (文字表)・点字 (点字表) を警告します"
         }
       }
     },

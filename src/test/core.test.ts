@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {
     parseLines, checkLabels, checkThumb, findCommandSpans, parseCommandsCsv, debounceByKey, Problem,
-    completionPlace, completionCommands, CommandDef, parseCharTableCsv, tableEntryAt, CharTables,
+    completionPlace, completionCommands, CommandDef, parseCharTableCsv, tableEntryAt, CharTables, checkDeprecated,
 } from '../core';
 
 const COMMANDS = new Set(["#org", "#static", "#text", "#endtext", "#braille", "#endbraille",
@@ -318,6 +318,36 @@ suite('parseCharTableCsv / tableEntryAt (文字表・点字表)', () => {
         }
         assert.strictEqual(detailOf(text, "あ"), "");   // 普通の文字は補完に出さない
         assert.ok(braille.some(r => r.name === " " && r.opcode === "00"));
+    });
+});
+
+suite('checkDeprecated (説明に（非推奨）とある命令・文字・点字)', () => {
+    const def = (name: string, detail = ""): CommandDef => ({ name, detail });
+    const commands = [def("Wait", "ウェイト"), def("OldCmd", "（非推奨）古い命令"), def("#Text"), def("#EndText")];
+    const tables: CharTables = {
+        text: [def("あ"), def("[Old]", "（非推奨）"), def("[Old]x", "長い名前"), def("/")],
+        braille: [def("あ"), def("、", "（非推奨）読点"), def("[濁点]", "（非推奨）濁点"), def("[数符]", "数符")],
+    };
+    const check = (doc: string[]) =>
+        checkDeprecated(doc, parseLines(doc), commands, tables).map(p => `${p.line}:${p.start}-${p.end} ${p.message}`);
+
+    test('命令の行の先頭の命令 (大文字と小文字を区別しない)。引数やコメントは見ない', () => {
+        assert.deepStrictEqual(check(["  oldcmd 1", "Wait OldCmd", "Wait // OldCmd"]),
+            ["0:2-8 OldCmd は非推奨の命令です (古い命令)"]);
+    });
+
+    test('#Text / #Braille の中の文字と点字。ブロックごとの表で、最長一致で区切る', () => {
+        assert.deepStrictEqual(check(["#Text", "あ[Old][Old]x、", "#EndText", "#Braille", "[数符]、[濁点]", "#EndBraille"]), [
+            "1:1-6 \"[Old]\" は非推奨の文字です",
+            "4:4-5 \"、\" は非推奨の点字です (読点)",
+            "4:5-9 \"[濁点]\" は非推奨の点字です (濁点)",
+        ]);
+    });
+
+    test('\\xAB・{ABCD}・\\/ の中と、行頭が // の行、#Thumb の中は見ない', () => {
+        assert.deepStrictEqual(check([
+            "#Text", "{5B 4F}\\x5B\\/[Old]", "// [Old]", "#EndText", "#Thumb", "    OldCmd", "#EndThumb",
+        ]), ["1:13-18 \"[Old]\" は非推奨の文字です"]);
     });
 });
 

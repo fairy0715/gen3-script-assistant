@@ -114,6 +114,97 @@ export function parseCharTableCsv(text: string): CommandDef[] | null {
     return table.headers.includes("name") ? table.rows : null;
 }
 
+/** 説明 (detail) にこの印がある命令・文字は非推奨 */
+export const DEPRECATED_MARK = "（非推奨）";
+
+export function isDeprecated(def: CommandDef): boolean {
+    return (def.detail ?? "").includes(DEPRECATED_MARK);
+}
+
+/**
+ * 非推奨の命令・文字を警告する。
+ * - 命令の行: 行の先頭の命令の detail に「（非推奨）」があるもの (大文字と小文字は区別しない)
+ * - #Text / #Braille の中身: コンパイラと同じく、\xAB・{ABCD} (#Text では \/ も) を読み飛ばし、
+ *   文字表・点字表の文字を最長一致で区切って、detail に「（非推奨）」がある文字。
+ *   同じ文字が複数行にあるときは、コンパイラと同じく後の行を使う。{ } が行をまたぐときは、その行の残りを調べない
+ */
+export function checkDeprecated(
+    lines: string[], infos: LineInfo[], commands: readonly CommandDef[], tables: CharTables): Problem[] {
+    const problems: Problem[] = [];
+    const reason = (def: CommandDef) => {
+        const rest = (def.detail ?? "").replace(DEPRECATED_MARK, "").trim();
+        return rest ? ` (${rest})` : "";
+    };
+
+    const commandByName = new Map<string, CommandDef>();
+    for (const cmd of commands) {
+        const key = cmd.name.toLowerCase();
+        if (!commandByName.has(key)) {
+            commandByName.set(key, cmd);
+        }
+    }
+    const byName = (entries: readonly CommandDef[]) => {
+        const map = new Map<string, CommandDef>();
+        for (const entry of entries) {
+            map.set(entry.name, entry);
+        }
+        return { map, names: [...map.keys()].sort((a, b) => b.length - a.length) };
+    };
+    const charTables = { text: byName(tables.text), braille: byName(tables.braille) };
+
+    infos.forEach((info, line) => {
+        if (info.kind === "code") {
+            const token = info.tokens[0];
+            const cmd = commandByName.get(token.text.toLowerCase());
+            if (cmd && isDeprecated(cmd)) {
+                problems.push({
+                    line, start: token.start, end: token.start + token.text.length, severity: "warning",
+                    message: `${cmd.name} は非推奨の命令です${reason(cmd)}`,
+                });
+            }
+            return;
+        }
+        if (info.kind !== "blockContent" || (info.block !== "text" && info.block !== "braille")) {
+            return;
+        }
+        const { map, names } = charTables[info.block];
+        const text = lines[line];
+        let i = 0;
+        while (i < text.length) {
+            if (text.startsWith("\\x", i)) {
+                i += /^[0-9A-Fa-f]{2}$/.test(text.slice(i + 2, i + 4)) ? 4 : 2;
+                continue;
+            }
+            if (text[i] === "{") {
+                const close = text.indexOf("}", i);
+                if (close === -1) {
+                    break;
+                }
+                i = close + 1;
+                continue;
+            }
+            if (info.block === "text" && text.startsWith("\\/", i)) {
+                i += 2;
+                continue;
+            }
+            const name = names.find(n => n !== "" && text.startsWith(n, i));
+            if (name === undefined) {
+                i++;
+                continue;
+            }
+            const entry = map.get(name)!;
+            if (isDeprecated(entry)) {
+                problems.push({
+                    line, start: i, end: i + name.length, severity: "warning",
+                    message: `"${name}" は非推奨の${info.block === "text" ? "文字" : "点字"}です${reason(entry)}`,
+                });
+            }
+            i += name.length;
+        }
+    });
+    return problems;
+}
+
 /**
  * line の character 列にある、表の文字 ([Player]・\n など。hover のある行だけ)。
  * 重なるときは長いほう (同じ長さなら表の先の行)
