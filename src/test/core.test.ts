@@ -112,6 +112,15 @@ suite('checkBlocks (ブロックと出力先の命令の書き間違い)', () =>
             "#RamScript は命令より前に書いてください (2 行目の wait より後には書けません。#Org・#Raw・ブロックの後には書けます)"]]);
     });
 
+    test('#Static・#RamScript・#Dynamic の2回目はエラー。#Static のあとなら #Org <アドレス> を案内する', () => {
+        assert.deepStrictEqual(check(["#Static 0x08800000", "End", "#static 0x08900000", "#Org 0x08A00000", "End"]), [[2, 0, 7,
+            "#Static・#RamScript・#Dynamic は1回だけ書けます (1 行目に #Static があります)。" +
+            "別の場所に書くときは #Org <アドレス> で書き込み位置を移してください"]]);
+        // 命令より後でも、2回目のエラーだけを出す (コンパイラも先にこちらで止まる)
+        assert.deepStrictEqual(check(["#RamScript", "End", "#Dynamic 0x08800000"]), [[2, 0, 8,
+            "#Static・#RamScript・#Dynamic は1回だけ書けます (1 行目に #RamScript があります)"]]);
+    });
+
     test('#Static・#RamScript・#Dynamic がなければ、最初の命令の行に出す', () => {
         assert.deepStrictEqual(check(["// c", "  Lock", "End"]),
             [[1, 2, 6, "#Static・#RamScript・#Dynamic のどれかが必要です (出力先を決める命令。スクリプトの最初に書きます)"]]);

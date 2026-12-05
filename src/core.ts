@@ -422,6 +422,7 @@ const START_DIRECTIVES = ["#static", "#ramscript", "#dynamic"];
  * - 引数のある #Text / #Braille (Unknown special command。// のコメントはよい)
  * - 閉じていないブロック (Unclosed ... block)。開始の行に出す
  * - #Static / #RamScript / #Dynamic がない (No #Static, ...)。最初の命令の行に出す。命令のない文書には出さない
+ * - #Static / #RamScript / #Dynamic を2回以上書いた (can be used only once)
  * - #Static / #RamScript / #Dynamic が普通の命令 (# で始まらないもの) より後にある (must appear before any commands)。
  *   #Org・#Raw・ブロックの後はよい (コンパイラと同じ)
  */
@@ -432,7 +433,8 @@ export function checkBlocks(infos: LineInfo[]): Problem[] {
     let firstCode: { line: number; token: Token } | null = null;
     // 最初の普通の命令 (# で始まらないもの)。出力先の命令はこれより前に書く
     let firstCommand: { line: number; token: Token } | null = null;
-    let hasStartDirective = false;
+    // 最初の出力先の命令 (#Static・#RamScript・#Dynamic)。1回だけ書ける
+    let startDirective: { line: number; token: Token } | null = null;
 
     infos.forEach((info, line) => {
         if (info.kind === "blockStart") {
@@ -447,7 +449,18 @@ export function checkBlocks(infos: LineInfo[]): Problem[] {
         const name = first.text.toLowerCase();
         firstCode ??= { line, token: first };
         if (START_DIRECTIVES.includes(name)) {
-            hasStartDirective = true;
+            if (startDirective) {
+                // 2回目 (コンパイラはこれを先に調べるので、命令より後かどうかは出さない)
+                problems.push({
+                    line, start: first.start, end: first.start + first.text.length, severity: "error",
+                    message: `#Static・#RamScript・#Dynamic は1回だけ書けます (${startDirective.line + 1} 行目に ` +
+                        `${startDirective.token.text} があります)` +
+                        (startDirective.token.text.toLowerCase() === "#static"
+                            ? "。別の場所に書くときは #Org <アドレス> で書き込み位置を移してください" : ""),
+                });
+                return;
+            }
+            startDirective = { line, token: first };
             if (firstCommand) {
                 problems.push({
                     line, start: first.start, end: first.start + first.text.length, severity: "error",
@@ -485,7 +498,7 @@ export function checkBlocks(infos: LineInfo[]): Problem[] {
         });
     }
     const code = firstCode as { line: number; token: Token } | null;
-    if (code && !hasStartDirective) {
+    if (code && !(startDirective as { line: number; token: Token } | null)) {
         problems.push({
             line: code.line, start: code.token.start, end: code.token.start + code.token.text.length,
             severity: "error",
