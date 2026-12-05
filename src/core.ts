@@ -407,6 +407,81 @@ export function checkUnknownCommands(infos: LineInfo[], commandNames: Set<string
     return problems;
 }
 
+const BLOCK_NAMES: Record<BlockKind, [string, string]> = {
+    text: ["#Text", "#EndText"],
+    braille: ["#Braille", "#EndBraille"],
+    thumb: ["#Thumb", "#EndThumb"],
+};
+
+/** 出力先を決める命令。スクリプトに1つ必要 */
+const START_DIRECTIVES = ["#static", "#ramscript", "#dynamic"];
+
+/**
+ * ブロックと出力先の命令の書き間違いを調べる。どれもコンパイラがエラーで止まるもの:
+ * - ブロックの外の #EndText / #EndBraille / #EndThumb (Unknown special command)
+ * - 引数のある #Text / #Braille (Unknown special command。// のコメントはよい)
+ * - 閉じていないブロック (Unclosed ... block)。開始の行に出す
+ * - #Static / #RamScript / #Dynamic がない (No #Static, ...)。最初の命令の行に出す。命令のない文書には出さない
+ */
+export function checkBlocks(infos: LineInfo[]): Problem[] {
+    const problems: Problem[] = [];
+    const ends = new Map(Object.values(BLOCK_NAMES).map(([start, end]) => [end.toLowerCase(), start]));
+    let openStart: { line: number; token: Token; block: BlockKind } | null = null;
+    let firstCode: { line: number; token: Token } | null = null;
+    let hasStartDirective = false;
+
+    infos.forEach((info, line) => {
+        if (info.kind === "blockStart") {
+            openStart = { line, token: info.tokens[0], block: info.block! };
+        } else if (info.kind === "blockEnd") {
+            openStart = null;
+        }
+        if (info.kind !== "code" && info.kind !== "blockStart") {
+            return;
+        }
+        const first = info.tokens[0];
+        const name = first.text.toLowerCase();
+        firstCode ??= { line, token: first };
+        if (START_DIRECTIVES.includes(name)) {
+            hasStartDirective = true;
+        }
+        if (info.kind !== "code") {
+            return;
+        }
+        const start = ends.get(name);
+        if (start) {
+            problems.push({
+                line, start: first.start, end: first.start + first.text.length, severity: "error",
+                message: `${first.text} に対応する ${start} がありません`,
+            });
+        } else if (name === "#text" || name === "#braille") {
+            const last = info.tokens[info.tokens.length - 1];
+            problems.push({
+                line, start: info.tokens[1].start, end: last.start + last.text.length, severity: "error",
+                message: `${first.text} の行には何も書けません (// のコメントは書けます)`,
+            });
+        }
+    });
+
+    const open = openStart as { line: number; token: Token; block: BlockKind } | null;
+    if (open) {
+        const [start, end] = BLOCK_NAMES[open.block];
+        problems.push({
+            line: open.line, start: open.token.start, end: open.token.start + open.token.text.length,
+            severity: "error", message: `${start} が閉じられていません (${end} がありません)`,
+        });
+    }
+    const code = firstCode as { line: number; token: Token } | null;
+    if (code && !hasStartDirective) {
+        problems.push({
+            line: code.line, start: code.token.start, end: code.token.start + code.token.text.length,
+            severity: "error",
+            message: "#Static・#RamScript・#Dynamic のどれかが必要です (出力先を決める命令。スクリプトの最初に書きます)",
+        });
+    }
+    return problems;
+}
+
 /**
  * ラベルの定義 (#Org @name) と参照 (引数の @name) を調べる。
  * 対象はブロック外の命令の行だけ (#Text・#Braille の文字列や #Thumb の @ コメントは対象外)。

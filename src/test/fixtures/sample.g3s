@@ -1,3 +1,4 @@
+#Static 0x08800000
 #Org @main
     Wait 60
 Goto @nowhere

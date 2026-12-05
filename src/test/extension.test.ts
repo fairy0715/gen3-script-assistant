@@ -90,7 +90,7 @@ async function closeEditor() {
     await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
 }
 
-const ALL_COMMANDS =["#EndText", "#Org", "#Raw", "#Text", "End", "Goto", "Wait"];
+const ALL_COMMANDS =["#EndText", "#Org", "#RamScript", "#Raw", "#Static", "#Text", "End", "Goto", "Wait"];
 
 suite('拡張機能 (テスト用の VS Code で動かす)', () => {
     let sample: vscode.TextDocument;
@@ -118,16 +118,16 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
 
     test('起動前に開いていた文書も、編集しなくても診断する (表示していない文書も含む)', async () => {
         // other.g3s はエディターに表示していない
-        assert.deepStrictEqual(await waitFor(() => diagnosticsOf(other), d => d.length > 0), ["0:Error"]);
+        assert.deepStrictEqual(await waitFor(() => diagnosticsOf(other), d => d.length > 0), ["1:Error"]);
         assert.deepStrictEqual(
             await waitFor(() => diagnosticsOf(sample), d => d.length >= 4),
-            ["0:Information", "2:Error", "4:Warning", "7:Error"]);
+            ["1:Information", "3:Error", "5:Warning", "8:Error"]);
     });
 
     test('パスが未設定のときは命令がない (色はブロックの開始・終了と中身だけ)', async () => {
         assert.deepStrictEqual(await completionNames(sample), []);
         assert.deepStrictEqual(await tokens(sample),
-            [`3:0+5:${TOKEN_COMMAND}`, `4:0+7:${TOKEN_STRING}`, `6:0+8:${TOKEN_COMMAND}`]);
+            [`4:0+5:${TOKEN_COMMAND}`, `5:0+7:${TOKEN_STRING}`, `7:0+8:${TOKEN_COMMAND}`]);
     });
 
     test('コンパイラのフォルダを相対パスで設定すると、ワークスペースを基準にすぐ data の CSV を読み込む (A1)', async () => {
@@ -138,7 +138,7 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
 
     test('ホバーに CSV の説明を出す', async () => {
         const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
-            "vscode.executeHoverProvider", sample.uri, new vscode.Position(1, 5));
+            "vscode.executeHoverProvider", sample.uri, new vscode.Position(2, 5));
         const text = hovers.flatMap(h => h.contents)
             .map(c => typeof c === "string" ? c : c.value).join("\n");
         // CSV の \\n は「\ + 改行」(Markdown の行末の \ は改行) になる
@@ -193,14 +193,15 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
 
     test('命令と #Text ブロックの中身に色を付ける (行頭が // の行は付けない)', async () => {
         const expected = [
-            `0:0+4:${TOKEN_COMMAND}`,     // #Org
-            `1:4+4:${TOKEN_COMMAND}`,     // 字下げした Wait
-            `2:0+4:${TOKEN_COMMAND}`,     // Goto
-            `3:0+5:${TOKEN_COMMAND}`,     // #Text
-            `4:0+7:${TOKEN_STRING}`,      // あい // う
-            `6:0+8:${TOKEN_COMMAND}`,     // #EndText
-            `7:0+4:${TOKEN_COMMAND}`,     // #Raw
-            `8:0+3:${TOKEN_COMMAND}`,     // End
+            `0:0+7:${TOKEN_COMMAND}`,     // #Static
+            `1:0+4:${TOKEN_COMMAND}`,     // #Org
+            `2:4+4:${TOKEN_COMMAND}`,     // 字下げした Wait
+            `3:0+4:${TOKEN_COMMAND}`,     // Goto
+            `4:0+5:${TOKEN_COMMAND}`,     // #Text
+            `5:0+7:${TOKEN_STRING}`,      // あい // う
+            `7:0+8:${TOKEN_COMMAND}`,     // #EndText
+            `8:0+4:${TOKEN_COMMAND}`,     // #Raw
+            `9:0+3:${TOKEN_COMMAND}`,     // End
         ];
         assert.deepStrictEqual(await waitFor(() => tokens(sample), t => t.length === expected.length), expected);
     });
@@ -212,26 +213,26 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         assert.ok(await vscode.workspace.applyEdit(edit));
         assert.deepStrictEqual(
             await waitFor(() => diagnosticsOf(sample), d => d.length >= 4),
-            ["0:Information", "2:Error", "4:Warning", "7:Error"]);
+            ["1:Information", "3:Error", "5:Warning", "8:Error"]);
     });
 
     test('診断: #Thumb の GBA の CPU にない命令 (.syntax unified の有無で変わる)', async () => {
         const editor = await openUntitled(
-            "#Thumb\n    adds r0, r1\n    rev r0, r0\n    .syntax unified\n    adds r0, r1\n    and r0, r1\n#EndThumb");
+            "#RamScript\n#Thumb\n    adds r0, r1\n    rev r0, r0\n    .syntax unified\n    adds r0, r1\n    and r0, r1\n#EndThumb");
         assert.deepStrictEqual(
             await waitFor(() => diagnosticsOf(editor.document), d => d.length >= 3),
-            ["1:Error", "2:Error", "5:Error"]);
+            ["2:Error", "3:Error", "6:Error"]);
         await closeEditor();
     });
 
     test('診断: 説明に（非推奨）とある点字を警告する。設定で切り替えられる (既定は警告する)', async () => {
-        const editor = await openUntitled("#Braille\n[数符][濁点]\n#EndBraille");
+        const editor = await openUntitled("#RamScript\n#Braille\n[数符][濁点]\n#EndBraille");
         const config = () => vscode.workspace.getConfiguration("gen3script");
         assert.strictEqual(config().get("warnDeprecated"), true);
         const messages = () => vscode.languages.getDiagnostics(editor.document.uri)
             .map(d => `${d.range.start.line}:${d.range.start.character}:${vscode.DiagnosticSeverity[d.severity]}:${d.message}`);
         assert.deepStrictEqual(await waitFor(messages, m => m.length > 0),
-            ["1:4:Warning:\"[濁点]\" は非推奨の点字です (濁点)"]);
+            ["2:4:Warning:\"[濁点]\" は非推奨の点字です (濁点)"]);
         await config().update("warnDeprecated", false, vscode.ConfigurationTarget.Workspace);
         assert.deepStrictEqual(await waitFor(messages, m => m.length === 0), []);
         await config().update("warnDeprecated", undefined, vscode.ConfigurationTarget.Workspace);
@@ -240,15 +241,15 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
     });
 
     test('診断: commands.csv にない命令はエラー (大文字と小文字は区別しない)', async () => {
-        const editor = await openUntitled("wait 1\nFooBar 1\nEnd");
-        assert.deepStrictEqual(await waitFor(() => diagnosticsOf(editor.document), d => d.length > 0), ["1:Error"]);
+        const editor = await openUntitled("#RamScript\nwait 1\nFooBar 1\nEnd");
+        assert.deepStrictEqual(await waitFor(() => diagnosticsOf(editor.document), d => d.length > 0), ["2:Error"]);
         await closeEditor();
     });
 
     test('文書を閉じると、その文書の診断を消す', async () => {
-        const editor = await openUntitled("#Thumb\n    rev r0, r0\n#EndThumb");
+        const editor = await openUntitled("#RamScript\n#Thumb\n    rev r0, r0\n#EndThumb");
         const uri = editor.document.uri;
-        assert.deepStrictEqual(await waitFor(() => diagnosticsOf(editor.document), d => d.length > 0), ["1:Error"]);
+        assert.deepStrictEqual(await waitFor(() => diagnosticsOf(editor.document), d => d.length > 0), ["2:Error"]);
         await closeEditor();
         assert.strictEqual(
             await waitFor(() => vscode.languages.getDiagnostics(uri).length, n => n === 0), 0);

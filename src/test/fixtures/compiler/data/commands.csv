@@ -1,6 +1,8 @@
 name,detail,hover,opcode,args
 #結合テスト用の命令の一覧
 
+"#Static",先頭アドレス指定,"**#Static** [アドレス]",,
+"#RamScript",ラムスクリプトの先頭指定,"**#RamScript**",,
 "#Org",オフセット指定,"**#Org** @[ラベル名]",,
 "#Raw",バイナリ配置,"**#Raw** [バイナリ列]",,
 "#Text",テキスト開始,"**#Text**",,

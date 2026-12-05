@@ -4,7 +4,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-    parseLines, checkLabels, checkThumb, checkUnknownCommands, findCommandSpans, parseCommandsCsv, debounceByKey, Problem,
+    parseLines, checkLabels, checkThumb, checkUnknownCommands, checkBlocks, findCommandSpans, parseCommandsCsv, debounceByKey, Problem,
     completionPlace, completionCommands, CommandDef, parseCharTableCsv, tableEntryAt, CharTables, checkDeprecated,
 } from '../core';
 
@@ -75,6 +75,40 @@ suite('findCommandSpans (2-1・2-2: 命令の色)', () => {
     test('ブロックの開始・終了は命令とオプション、中身には付けない', () => {
         assert.deepStrictEqual(spans(["  #Thumb NoFF // c", "  wait r0", "#EndThumb", "#Text", "End", "#EndText"]),
             ["0:2+11", "2:0+9", "3:0+5", "5:0+8"]);
+    });
+});
+
+suite('checkBlocks (ブロックと出力先の命令の書き間違い)', () => {
+    const check = (doc: string[]) =>
+        checkBlocks(parseLines(doc)).map(p => [p.line, p.start, p.end, p.message]);
+
+    test('正しく書けていれば何も出さない (開始・終了の行の // コメント、#Thumb のオプションはよい)', () => {
+        assert.deepStrictEqual(check([
+            "#Static 0x08800000", "#Text // c", "あ", "#EndText // c", "#Thumb NoFF", "bx lr", "#EndThumb",
+        ]), []);
+        assert.deepStrictEqual(check(["// コメントだけ", ""]), []);   // 命令のない文書
+    });
+
+    test('ブロックの外の終了の命令と、引数のある #Text / #Braille', () => {
+        assert.deepStrictEqual(check(["#RamScript", "End", "  #endtext", "#Braille foo bar", "#EndThumb"]), [
+            [2, 2, 10, "#endtext に対応する #Text がありません"],
+            [3, 9, 16, "#Braille の行には何も書けません (// のコメントは書けます)"],
+            [4, 0, 9, "#EndThumb に対応する #Thumb がありません"],
+        ]);
+    });
+
+    test('ブロックの中の、ほかのブロックの終了の命令は文字 (エラーにしない)', () => {
+        assert.deepStrictEqual(check(["#Dynamic 0x08800000", "#Text", "#EndBraille", "#EndText"]), []);
+    });
+
+    test('閉じていないブロックは開始の行に出す', () => {
+        assert.deepStrictEqual(check(["#Static 0x08800000", "#Thumb NoFF", "bx lr"]),
+            [[1, 0, 6, "#Thumb が閉じられていません (#EndThumb がありません)"]]);
+    });
+
+    test('#Static・#RamScript・#Dynamic がなければ、最初の命令の行に出す', () => {
+        assert.deepStrictEqual(check(["// c", "  Lock", "End"]),
+            [[1, 2, 6, "#Static・#RamScript・#Dynamic のどれかが必要です (出力先を決める命令。スクリプトの最初に書きます)"]]);
     });
 });
 
