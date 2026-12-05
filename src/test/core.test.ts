@@ -106,6 +106,12 @@ suite('checkBlocks (ブロックと出力先の命令の書き間違い)', () =>
             [[1, 0, 6, "#Thumb が閉じられていません (#EndThumb がありません)"]]);
     });
 
+    test('#Static・#RamScript・#Dynamic が普通の命令より後にあればエラー (#Org・#Raw・ブロックの後はよい)', () => {
+        assert.deepStrictEqual(check(["#Org @a", "#Raw 00", "#Text", "あ", "#EndText", "#Static 0x08800000", "End"]), []);
+        assert.deepStrictEqual(check(["#Org @a", "  wait 1", "End", "  #RamScript"]), [[3, 2, 12,
+            "#RamScript は命令より前に書いてください (2 行目の wait より後には書けません。#Org・#Raw・ブロックの後には書けます)"]]);
+    });
+
     test('#Static・#RamScript・#Dynamic がなければ、最初の命令の行に出す', () => {
         assert.deepStrictEqual(check(["// c", "  Lock", "End"]),
             [[1, 2, 6, "#Static・#RamScript・#Dynamic のどれかが必要です (出力先を決める命令。スクリプトの最初に書きます)"]]);

@@ -422,12 +422,16 @@ const START_DIRECTIVES = ["#static", "#ramscript", "#dynamic"];
  * - 引数のある #Text / #Braille (Unknown special command。// のコメントはよい)
  * - 閉じていないブロック (Unclosed ... block)。開始の行に出す
  * - #Static / #RamScript / #Dynamic がない (No #Static, ...)。最初の命令の行に出す。命令のない文書には出さない
+ * - #Static / #RamScript / #Dynamic が普通の命令 (# で始まらないもの) より後にある (must appear before any commands)。
+ *   #Org・#Raw・ブロックの後はよい (コンパイラと同じ)
  */
 export function checkBlocks(infos: LineInfo[]): Problem[] {
     const problems: Problem[] = [];
     const ends = new Map(Object.values(BLOCK_NAMES).map(([start, end]) => [end.toLowerCase(), start]));
     let openStart: { line: number; token: Token; block: BlockKind } | null = null;
     let firstCode: { line: number; token: Token } | null = null;
+    // 最初の普通の命令 (# で始まらないもの)。出力先の命令はこれより前に書く
+    let firstCommand: { line: number; token: Token } | null = null;
     let hasStartDirective = false;
 
     infos.forEach((info, line) => {
@@ -444,6 +448,15 @@ export function checkBlocks(infos: LineInfo[]): Problem[] {
         firstCode ??= { line, token: first };
         if (START_DIRECTIVES.includes(name)) {
             hasStartDirective = true;
+            if (firstCommand) {
+                problems.push({
+                    line, start: first.start, end: first.start + first.text.length, severity: "error",
+                    message: `${first.text} は命令より前に書いてください (${firstCommand.line + 1} 行目の ` +
+                        `${firstCommand.token.text} より後には書けません。#Org・#Raw・ブロックの後には書けます)`,
+                });
+            }
+        } else if (info.kind === "code" && !name.startsWith("#")) {
+            firstCommand ??= { line, token: first };
         }
         if (info.kind !== "code") {
             return;
