@@ -2,6 +2,12 @@
   "scopeName": "source.gen3script",
   "patterns": [
     {
+      "include": "#textBlock"
+    },
+    {
+      "include": "#thumbBlock"
+    },
+    {
       "name": "comment.line.double-slash.gen3script",
       "match": "//.*$"
     },
@@ -21,5 +27,67 @@
       "name": "constant.numeric.hex.gen3script",
       "match": "\\b(?:0[xX][0-9A-Fa-f]+|[0-9]+)\\b"
     }
-  ]
+  ],
+  "repository": {
+    "textBlock": {
+      "comment": "#Text / #Braille 〜 #EndText / #EndBraille。中身の色は拡張機能 (意味トークン) が文字列として付ける。ここでは、中の #Thumb などを命令として扱わないことと、行頭が // の行をコメントにすることだけを行う (コンパイラと同じ)",
+      "begin": "(?i)^\\s*#(text|braille)\\s*(//.*)?$",
+      "beginCaptures": {
+        "2": { "name": "comment.line.double-slash.gen3script" }
+      },
+      "end": "(?i)^\\s*#end\\1\\s*(?=//|$)",
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.gen3script",
+          "match": "^\\s*//.*$"
+        }
+      ]
+    },
+    "thumbBlock": {
+      "comment": "#Thumb (オプション可) 〜 #EndThumb の中は Thumb アセンブリ。開始・終了の判定はコンパイラと同じく行末の // コメントを除いて行う。開始・終了の行の // コメントは外側の規則で色を付ける",
+      "begin": "(?i)^\\s*#thumb\\b(?:(?!//).)*",
+      "end": "(?i)^\\s*#endthumb\\s*(?=//|$)",
+      "contentName": "meta.embedded.block.thumb.gen3script",
+      "patterns": [
+        { "include": "#thumbStatement" }
+      ]
+    },
+    "thumbStatement": {
+      "patterns": [
+        {
+          "comment": "コメントは @ と // (コンパイラの README のとおり)",
+          "name": "comment.line.thumb.gen3script",
+          "match": "(?:@|//).*$"
+        },
+        {
+          "name": "string.quoted.double.thumb.gen3script",
+          "match": "\"(?:[^\"\\\\]|\\\\.)*\""
+        },
+        {
+          "comment": "文の先頭 (行頭か ; の後) のラベルの定義 (名前:)",
+          "match": "(?:^|(?<=;))\\s*([A-Za-z_.$][A-Za-z0-9_.$]*):",
+          "captures": {
+            "1": { "name": "entity.name.label.thumb.gen3script" }
+          }
+        },
+        {
+          "comment": "文の先頭 (行頭か ; かラベルの : の後) の疑似命令 (.word など) と命令",
+          "match": "(?:^|(?<=[;:]))\\s*(?:(\\.[A-Za-z_][A-Za-z0-9_]*)|([A-Za-z][A-Za-z0-9.]*))\\b",
+          "captures": {
+            "1": { "name": "keyword.control.directive.thumb.gen3script" },
+            "2": { "name": "keyword.other.instruction.thumb.gen3script" }
+          }
+        },
+        {
+          "name": "variable.language.register.thumb.gen3script",
+          "match": "(?i)\\b(?:r1[0-5]|r[0-9]|sp|lr|pc|ip|fp|sb|sl)\\b"
+        },
+        {
+          "comment": "#1・#0x10・=0x02000000 などの数値 (英単語の中や r0 の 0 は数値にしない)",
+          "name": "constant.numeric.thumb.gen3script",
+          "match": "(?<![A-Za-z0-9_.$])-?(?:0[xX][0-9A-Fa-f]+|[0-9]+)\\b"
+        }
+      ]
+    }
+  }
 }

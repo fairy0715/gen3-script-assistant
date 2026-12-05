@@ -2,28 +2,27 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 import * as vscode from 'vscode';
-import { CommandDef } from './core';
+import { CommandDef, completionCommands, completionPlace } from './core';
 import { CommandStore } from './commandStore';
+import { documentLines } from './documentLines';
 
 // ===============================
 // 補完 (commands.csv の命令)
 // ===============================
+// 命令の行では命令だけ、#Text / #Braille の中ではそのブロック用の文字 ([Player]・\n など) と
+// ブロックを閉じる命令だけを出す。コメントの中では出さない
 export function registerCompletionProvider(context: vscode.ExtensionContext, store: CommandStore) {
     context.subscriptions.push(
         vscode.languages.registerCompletionItemProvider(
             "gen3script",
             {
                 async provideCompletionItems(document, position) {
-                    const commands = store.commands;
+                    const lines = documentLines(document).slice(0, position.line + 1);
+                    const place = completionPlace(lines, position.line, position.character);
+                    const commands = completionCommands(store.commands, place);
 
                     const lineText = document.lineAt(position).text;
                     const prefix = lineText.slice(0, position.character);
-
-                    // コメント内なら補完を無効化
-                    const commentIndex = lineText.indexOf("//");
-                    if (commentIndex !== -1 && position.character > commentIndex) {
-                        return []; // 補完候補なし
-                    }
 
                     // 直前の「記号の連続」だけを抽出する
                     const symbolMatch2 = prefix.match(/[^A-Za-z0-9\s]+$/);

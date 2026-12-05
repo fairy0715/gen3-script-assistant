@@ -177,6 +177,63 @@ export function parseLines(lines: string[]): LineInfo[] {
 }
 
 // ===============================
+// 補完の候補
+// ===============================
+
+/** 補完する場所: 命令の行 / #Text・#Braille・#Thumb ブロックの中身 / 補完しない所 (コメント) */
+export type CompletionPlace = "code" | BlockKind | "none";
+
+/**
+ * 文書の line 行目の character 列で、何を補完するか。
+ * - ブロックの中身はブロックの種類。行頭が // の行 (#Text / #Braille 内のコメント) は "none"
+ * - それ以外の行 (ブロックの開始・終了の行を含む) は "code"。ただし // より後ろは "none"
+ * #Text / #Braille の中身では行の途中の // も文字なので、補完を止めない
+ */
+export function completionPlace(lines: string[], line: number, character: number): CompletionPlace {
+    const info = parseLines(lines.slice(0, line + 1))[line];
+    if (info.kind === "blockContent") {
+        return info.block!;
+    }
+    if (info.kind === "blockComment") {
+        return "none";
+    }
+    const commentIndex = lines[line].indexOf("//");
+    return commentIndex !== -1 && character > commentIndex ? "none" : "code";
+}
+
+/**
+ * commands.csv の行が、どのブロックの中で使うものか。
+ * 説明 (detail) が [テキスト用] なら #Text、[点字用] なら #Braille、それ以外は命令 (null)
+ */
+export function commandBlock(cmd: CommandDef): "text" | "braille" | null {
+    const detail = cmd.detail ?? "";
+    if (detail.startsWith("[テキスト用]")) {
+        return "text";
+    }
+    if (detail.startsWith("[点字用]")) {
+        return "braille";
+    }
+    return null;
+}
+
+/**
+ * 補完の候補にする行。
+ * - 命令の行: 命令だけ ([Player]・\n などのテキスト用・点字用は出さない)
+ * - #Text / #Braille の中身: そのブロック用の文字と、ブロックを閉じる命令 (#EndText / #EndBraille)
+ * - #Thumb の中身: #EndThumb だけ (中はアセンブリ)
+ */
+export function completionCommands(commands: readonly CommandDef[], place: CompletionPlace): CommandDef[] {
+    if (place === "none") {
+        return [];
+    }
+    if (place === "code") {
+        return commands.filter(cmd => commandBlock(cmd) === null);
+    }
+    return commands.filter(cmd =>
+        cmd.name.toLowerCase() === BLOCK_ENDS[place] || (place !== "thumb" && commandBlock(cmd) === place));
+}
+
+// ===============================
 // ラベル
 // ===============================
 

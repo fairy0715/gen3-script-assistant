@@ -3,7 +3,10 @@
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
-import { parseLines, checkLabels, checkThumb, findCommandSpans, parseCommandsCsv, debounceByKey, Problem } from '../core';
+import {
+    parseLines, checkLabels, checkThumb, findCommandSpans, parseCommandsCsv, debounceByKey, Problem,
+    completionPlace, completionCommands, CommandDef,
+} from '../core';
 
 const COMMANDS = new Set(["#org", "#static", "#text", "#endtext", "#braille", "#endbraille",
     "#thumb", "#endthumb", "wait", "end", "goto", "if", "nop", "nop01", "callasm"]);
@@ -284,7 +287,61 @@ suite('debounceByKey (A2: 文書ごとの debounce)', () => {
     });
 });
 
-suite('構文定義 (A3: 数値の色)', () => {
+suite('completionPlace / completionCommands (2-7: ブロック内の補完)', () => {
+    const doc = [
+        "Wait 60 // c",        // 0
+        "#Text // c",          // 1
+        "あい // う",          // 2
+        "  // メモ",           // 3
+        "#EndText",            // 4
+        "#Braille",            // 5
+        "",                    // 6
+        "#EndBraille",         // 7
+        "#Thumb NoFF",         // 8
+        "    bx lr",           // 9
+        "#EndThumb",           // 10
+    ];
+    const cmd = (name: string, detail = ""): CommandDef => ({ name, detail });
+    const commands = [
+        cmd("#Text"), cmd("#EndText"), cmd("#EndBraille"), cmd("#EndThumb"), cmd("Wait", "ウェイト"),
+        cmd("[Player]", "[テキスト用]プレイヤー名"), cmd("\\n", "[テキスト用]改行"), cmd("[数符]", "[点字用]数符"),
+    ];
+    const names = (line: number, character = 0) =>
+        completionCommands(commands, completionPlace(doc, line, character)).map(c => c.name);
+
+    test('命令の行は命令だけ (テキスト用・点字用は出さない)。// より後ろは出さない', () => {
+        assert.deepStrictEqual(names(0, 3), ["#Text", "#EndText", "#EndBraille", "#EndThumb", "Wait"]);
+        assert.deepStrictEqual(names(0, 10), []);
+        assert.deepStrictEqual(names(1, 3), names(0, 3));     // ブロックの開始の行も命令の行
+        assert.deepStrictEqual(names(1, 8), []);
+        assert.deepStrictEqual(names(4, 3), names(0, 3));     // 終了の行も
+    });
+
+    test('#Text の中はテキスト用と #EndText だけ。行の途中の // は文字なので出す', () => {
+        assert.deepStrictEqual(names(2, 0), ["#EndText", "[Player]", "\\n"]);
+        assert.deepStrictEqual(names(2, 7), ["#EndText", "[Player]", "\\n"]);
+    });
+
+    test('#Text の中の、行頭が // の行 (コメント) では出さない', () => {
+        assert.deepStrictEqual(names(3, 5), []);
+    });
+
+    test('#Braille の中は点字用と #EndBraille だけ', () => {
+        assert.deepStrictEqual(names(6), ["#EndBraille", "[数符]"]);
+    });
+
+    test('#Thumb の中は #EndThumb だけ', () => {
+        assert.deepStrictEqual(names(9, 4), ["#EndThumb"]);
+    });
+
+    test('終了の命令は大文字と小文字を区別しない', () => {
+        assert.deepStrictEqual(
+            completionCommands([cmd("#ENDTEXT"), cmd("Wait")], completionPlace(["#Text", ""], 1, 0)).map(c => c.name),
+            ["#ENDTEXT"]);
+    });
+});
+
+suite('構文定義 (A3: 数値の色・2-7: #Thumb の色)', () => {
     const grammar = JSON.parse(fs.readFileSync(
         path.join(__dirname, "..", "..", "syntaxes", "gen3script.tmLanguage.json"), "utf8"));
     // tmLanguage (Oniguruma) の (?i) を JavaScript の i フラグに置き換えて試す
@@ -312,5 +369,51 @@ suite('構文定義 (A3: 数値の色)', () => {
         const m = toRegExp(rawPattern.match).exec("  #Raw 12AB34 cd // c");
         assert.ok(m);
         assert.strictEqual(m![2].trim(), "12AB34 cd");
+    });
+
+    const repo = grammar.repository;
+
+    test('#Thumb 〜 #EndThumb: オプションと行末の // を除いて判定する (コンパイラと同じ)', () => {
+        const begin = toRegExp(repo.thumbBlock.begin);
+        const end = toRegExp(repo.thumbBlock.end);
+        const beginMatch = (line: string) => { begin.lastIndex = 0; return begin.exec(line)?.[0] ?? null; };
+        const isEnd = (line: string) => { end.lastIndex = 0; return end.test(line); };
+        assert.strictEqual(beginMatch("#Thumb"), "#Thumb");
+        assert.strictEqual(beginMatch("  #thumb NoFF // c"), "  #thumb NoFF ");   // // からは外側のコメント
+        assert.strictEqual(beginMatch("#ThumbX"), null);
+        assert.ok(isEnd("#EndThumb") && isEnd("  #endthumb // c"));
+        assert.ok(!isEnd("#EndThumbX") && !isEnd("#EndThumb x"));
+    });
+
+    test('#Text / #Braille: 開始は命令だけの行。中の #Thumb は命令として扱わない', () => {
+        const begin = toRegExp(repo.textBlock.begin);
+        const isBegin = (line: string) => { begin.lastIndex = 0; return begin.test(line); };
+        assert.ok(isBegin("#Text") && isBegin("#braille // c"));
+        assert.ok(!isBegin("#Text x") && !isBegin("#TextX"));
+        // 終了は開始と同じ種類 (\1) だけ
+        assert.strictEqual(repo.textBlock.end, "(?i)^\\s*#end\\1\\s*(?=//|$)");
+        assert.deepStrictEqual(grammar.patterns.slice(0, 2), [{ include: "#textBlock" }, { include: "#thumbBlock" }]);
+    });
+
+    test('#Thumb の中: コメントは @ と //、レジスタ、数値 (r0 の 0 や英単語の中は数値にしない)', () => {
+        const pattern = (name: string) => repo.thumbStatement.patterns.find((p: any) => p.name === name);
+        const all = (name: string, line: string) =>
+            [...line.matchAll(toRegExp(pattern(name).match))].map(m => m[0]);
+        assert.deepStrictEqual(all("comment.line.thumb.gen3script", "bx lr @ c"), ["@ c"]);
+        assert.deepStrictEqual(all("comment.line.thumb.gen3script", "bx lr // c"), ["// c"]);
+        assert.deepStrictEqual(all("variable.language.register.thumb.gen3script", "add r12, SP, r16"), ["r12", "SP"]);
+        assert.deepStrictEqual(all("constant.numeric.thumb.gen3script", "movs r0, #1 ; ldr r1, =0x0200 ; b x2"),
+            ["1", "0x0200"]);
+        assert.deepStrictEqual(all("constant.numeric.thumb.gen3script", "adds r1, #-2"), ["-2"]);
+    });
+
+    test('#Thumb の中: 文の先頭の命令・疑似命令と、ラベルの定義', () => {
+        const [label, statement] = repo.thumbStatement.patterns
+            .filter((p: any) => p.captures && (p.captures["1"].name.includes("label") || p.captures["2"]));
+        const firstWords = (line: string) => [...line.matchAll(toRegExp(statement.match))].map(m => m[1] ?? m[2]);
+        assert.deepStrictEqual(firstWords("    movs r1, #1 ; adds r1, r1, r2"), ["movs", "adds"]);
+        assert.deepStrictEqual(firstWords(".word 0x1234"), [".word"]);
+        assert.deepStrictEqual(firstWords("loop: push {lr}"), ["loop", "push"]);   // ラベルの規則が先に一致する
+        assert.deepStrictEqual([...("loop: push {lr}").matchAll(toRegExp(label.match))].map(m => m[1]), ["loop"]);
     });
 });
