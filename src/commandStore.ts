@@ -14,7 +14,7 @@ const TABLE_FILES: Record<keyof CharTables, string> = {
 
 /**
  * commands.csv から読み込んだ命令の一覧と、同じフォルダの文字表・点字表。
- * - CSV のパスは設定 (gen3script.commandsCsvPath) から決める
+ * - CSV は設定 (gen3script.compilerPath) の gen3-script-compiler のフォルダの data から読む
  * - CSV が変わったら読み込み直し、onDidChange で知らせる (色分けの更新などはこれを受けて行う)
  */
 export class CommandStore implements vscode.Disposable {
@@ -58,22 +58,22 @@ export class CommandStore implements vscode.Disposable {
      * rewatch:     CSV の監視を作り直す (パスが変わったかもしれないとき)
      */
     async reload(showMessage: boolean, rewatch = true): Promise<void> {
-        const csvPath = getCsvPath();
+        const compilerDir = getCompilerDir();
+        const csvPath = compilerDir ? path.join(compilerDir, "data", "commands.csv") : "";
         if (rewatch) {
             this.watch(csvPath);
         }
 
+        const openSettings = "設定を開く";
+        const offerSettings = (choice: string | undefined) => {
+            if (choice === openSettings) {
+                void vscode.commands.executeCommand("workbench.action.openSettings", "gen3script.compilerPath");
+            }
+        };
         if (!csvPath) {
             this.set([], EMPTY_TABLES);
-            const openSettings = "設定を開く";
             void vscode.window.showWarningMessage(
-                "Gen3 Script: commands.csv のパスを設定してください (gen3-script-compiler の data/commands.csv)",
-                openSettings
-            ).then(choice => {
-                if (choice === openSettings) {
-                    void vscode.commands.executeCommand("workbench.action.openSettings", "gen3script.commandsCsvPath");
-                }
-            });
+                "Gen3 Script: gen3-script-compiler のフォルダを設定してください", openSettings).then(offerSettings);
             return;
         }
 
@@ -83,7 +83,9 @@ export class CommandStore implements vscode.Disposable {
         } catch (e) {
             this.set([], EMPTY_TABLES);
             this.log.error(`commands.csv を読み込めません: ${csvPath}: ${e}`);
-            void vscode.window.showErrorMessage(`Gen3 Script: commands.csv を読み込めません: ${csvPath}`);
+            void vscode.window.showErrorMessage(
+                `Gen3 Script: commands.csv を読み込めません: ${csvPath} (設定が gen3-script-compiler のフォルダか確かめてください)`,
+                openSettings).then(offerSettings);
             return;
         }
         const tables = await this.loadTables(path.dirname(csvPath));
@@ -174,17 +176,27 @@ export class CommandStore implements vscode.Disposable {
     }
 }
 
-/** 設定の commands.csv のパス。相対パスはワークスペース (最初のフォルダ) を基準にする。未設定なら "" */
-function getCsvPath(): string {
-    let csvPath = (vscode.workspace.getConfiguration("gen3script").get<string>("commandsCsvPath") ?? "")
+/**
+ * 設定の gen3-script-compiler のフォルダ。相対パスはワークスペース (最初のフォルダ) を基準にする。未設定なら ""
+ * compiler.py などのファイルを指定したときは、そのファイルのあるフォルダ
+ */
+function getCompilerDir(): string {
+    let dir = (vscode.workspace.getConfiguration("gen3script").get<string>("compilerPath") ?? "")
         .trim()
         .replace(/^"(.*)"$/, "$1")   // ダブルクォーテーション除去
         .trim();
-    if (csvPath && !path.isAbsolute(csvPath)) {
+    if (dir && !path.isAbsolute(dir)) {
         const folder = vscode.workspace.workspaceFolders?.[0];
         if (folder) {
-            csvPath = path.join(folder.uri.fsPath, csvPath);
+            dir = path.join(folder.uri.fsPath, dir);
         }
     }
-    return csvPath;
+    try {
+        if (dir && fs.statSync(dir).isFile()) {
+            dir = path.dirname(dir);
+        }
+    } catch {
+        // ないパスはそのまま (読み込むときにエラーを出す)
+    }
+    return dir;
 }

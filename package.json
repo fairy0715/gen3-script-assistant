@@ -24,10 +24,10 @@
     "configuration": {
       "title": "Gen3 Script",
       "properties": {
-        "gen3script.commandsCsvPath": {
+        "gen3script.compilerPath": {
           "type": "string",
           "default": "",
-          "description": "gen3-script-compiler の data/commands.csv のパス (相対パスはワークスペースのフォルダが基準)。同じフォルダの文字表 (character_j.csv)・点字表 (braille_j.csv) も読みます。CSV を保存すると自動で読み込み直します",
+          "description": "gen3-script-compiler のフォルダ (compiler.py と data フォルダがある所。相対パスはワークスペースのフォルダが基準)。data の commands.csv・文字表 (character_j.csv)・点字表 (braille_j.csv) を読みます。CSV を保存すると自動で読み込み直します",
           "scope": "machine-overridable"
         }
       }

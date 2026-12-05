@@ -30,9 +30,9 @@ async function waitFor<T>(get: () => Thenable<T> | T, ok: (value: T) => boolean,
     return value;
 }
 
-async function setCsvPath(value: string) {
+async function setCompilerPath(value: string) {
     await vscode.workspace.getConfiguration("gen3script")
-        .update("commandsCsvPath", value, vscode.ConfigurationTarget.Workspace);
+        .update("compilerPath", value, vscode.ConfigurationTarget.Workspace);
 }
 
 /** CSV から作られた補完候補の名前 */
@@ -99,7 +99,7 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
     let csvOriginal: string;
 
     suiteSetup(async () => {
-        csvPath = path.join(workspaceDir(), "commands.csv");
+        csvPath = path.join(workspaceDir(), "compiler", "data", "commands.csv");
         csvOriginal = fs.readFileSync(csvPath, "utf8");
         sample = await vscode.workspace.openTextDocument(path.join(workspaceDir(), "sample.g3s"));
         other = await vscode.workspace.openTextDocument(path.join(workspaceDir(), "other.g3s"));
@@ -109,7 +109,7 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
 
     suiteTeardown(async () => {
         fs.writeFileSync(csvPath, csvOriginal);
-        await setCsvPath("");
+        await setCompilerPath("");
     });
 
     test('.g3s は gen3script として開かれる', () => {
@@ -130,8 +130,8 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
             [`3:0+5:${TOKEN_COMMAND}`, `4:0+7:${TOKEN_STRING}`, `6:0+8:${TOKEN_COMMAND}`]);
     });
 
-    test('相対パスを設定すると、ワークスペースを基準にすぐ読み込む (A1)', async () => {
-        await setCsvPath("commands.csv");
+    test('コンパイラのフォルダを相対パスで設定すると、ワークスペースを基準にすぐ data の CSV を読み込む (A1)', async () => {
+        await setCompilerPath("compiler");
         assert.deepStrictEqual(
             await waitFor(() => completionNames(sample), names => names.length > 0), ALL_COMMANDS);
     });
@@ -243,10 +243,15 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
             await waitFor(() => completionNames(sample), names => !names.includes("Foo")), ALL_COMMANDS);
     });
 
-    test('読み込めないパスでは命令がなくなる', async () => {
-        await setCsvPath("nothing.csv");
+    test('読み込めないパスでは命令がなくなる。compiler.py を指定したときはそのフォルダを使う', async () => {
+        await setCompilerPath("nothing");
         assert.deepStrictEqual(await waitFor(() => completionNames(sample), names => names.length === 0), []);
-        await setCsvPath("commands.csv");
+        await setCompilerPath(path.join("compiler", "compiler.py"));
+        assert.deepStrictEqual(
+            await waitFor(() => completionNames(sample), names => names.length > 0), ALL_COMMANDS);
+        await setCompilerPath("nothing");
+        assert.deepStrictEqual(await waitFor(() => completionNames(sample), names => names.length === 0), []);
+        await setCompilerPath("compiler");
         assert.deepStrictEqual(
             await waitFor(() => completionNames(sample), names => names.length > 0), ALL_COMMANDS);
     });

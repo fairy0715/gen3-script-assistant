@@ -38,7 +38,7 @@ export async function activate(context: vscode.ExtensionContext) {
     registerBlockAutoClose(context);
     registerConfigWatcher(context, store);
 
-    // commands.csv を読み込む (未設定ならパスの設定を促す)
+    // commands.csv と文字表・点字表を読み込む (未設定ならコンパイラのフォルダの設定を促す)
     await store.reload(false);
 
     // activate 時点で既に開かれている gen3script ファイルも診断する
@@ -49,10 +49,10 @@ export async function activate(context: vscode.ExtensionContext) {
     }
 }
 
-// 設定の commands.csv のパスが変わったら読み込み直す
+// 設定の gen3-script-compiler のフォルダが変わったら読み込み直す
 function registerConfigWatcher(context: vscode.ExtensionContext, store: CommandStore) {
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(async (event) => {
-        if (!event.affectsConfiguration("gen3script.commandsCsvPath")) { return; }
+        if (!event.affectsConfiguration("gen3script.compilerPath")) { return; }
         await store.reload(true);
     }));
 }

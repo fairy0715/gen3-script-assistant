@@ -16,7 +16,7 @@
 - 命令の簡単な説明を補完候補に表示
 - `text` と入力しても `#Text` を補完
 - `#Text` の中では `[Player]`・`\n` などの文字と `#EndText` だけ、`#Braille` の中では `[数符]` などの点字と `#EndBraille` だけ、`#Thumb` の中では `#EndThumb` だけを出します。ブロックの外では命令だけを出します  
-  (文字・点字は、commands.csv と同じフォルダの `character_j.csv`・`braille_j.csv` のうち、説明 (`detail`) のある行です。説明書にない点字には「（非推奨）」が付きます)
+  (文字・点字は、gen3-script-compiler の文字表 `character_j.csv`・点字表 `braille_j.csv` のうち、説明 (`detail`) のある行です。説明書にない点字には「（非推奨）」が付きます)
 
 ### 🔹 ホバー表示
 
@@ -44,7 +44,7 @@
 
 ## 要件
 
-[gen3-script-compiler](https://github.com/fairy0715/gen3-script-compiler) などから命令の CSV を用意する必要があります  
+[gen3-script-compiler](https://github.com/fairy0715/gen3-script-compiler) が必要です (`data` フォルダの命令・文字表・点字表の CSV を読みます)  
 
 ## 使い方
 
@@ -55,13 +55,14 @@
 
 ### 設定
 
-使用前に拡張機能の設定 `gen3script.commandsCsvPath` で、gen3-script-compiler の `data/commands.csv` のパスを指定してください  
+使用前に拡張機能の設定 `gen3script.compilerPath` で、gen3-script-compiler のフォルダを指定してください  
 未設定のまま .g3s を開くと、設定を開くボタン付きの案内が出ます
 
-例: `C:\Users\user\gen3-script-compiler\data\commands.csv`
+例: `C:\Users\user\gen3-script-compiler`
 
+- フォルダの中の `data` から、命令 (`commands.csv`)・文字表 (`character_j.csv`)・点字表 (`braille_j.csv`) を読みます
+- `compiler.py` のファイルを指定したときは、そのファイルのあるフォルダを使います
 - 相対パスは、開いているワークスペースのフォルダが基準になります (ワークスペースの設定にも書けます)
-- 文字表・点字表 (`character_j.csv`・`braille_j.csv`) は、commands.csv と同じフォルダから読みます (gen3-script-compiler の `data` フォルダにあります)
 - CSV を保存すると自動で読み込み直します。手動で読み込み直すときは、コマンドパレットから `gen3script.reloadCSV` を実行してください
 
 ### スクリプトの書き方
