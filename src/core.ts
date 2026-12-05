@@ -386,13 +386,35 @@ interface LabelUse {
 }
 
 /**
+ * commands.csv にない命令をエラーにする (コンパイラも Unknown command で止まる)。
+ * 対象はブロック外の命令の行の先頭の語 (// より後ろは除く)。大文字と小文字は区別しない。
+ * commandNames は命令名 (小文字)。命令を読み込めていないとき (空) は調べない (すべての行がエラーになるため)
+ */
+export function checkUnknownCommands(infos: LineInfo[], commandNames: Set<string>): Problem[] {
+    if (commandNames.size === 0) {
+        return [];
+    }
+    const problems: Problem[] = [];
+    infos.forEach((info, line) => {
+        const token = info.kind === "code" ? info.tokens[0] : undefined;
+        if (token && !commandNames.has(token.text.toLowerCase())) {
+            problems.push({
+                line, start: token.start, end: token.start + token.text.length, severity: "error",
+                message: `${token.text} は commands.csv にない命令です`,
+            });
+        }
+    });
+    return problems;
+}
+
+/**
  * ラベルの定義 (#Org @name) と参照 (引数の @name) を調べる。
  * 対象はブロック外の命令の行だけ (#Text・#Braille の文字列や #Thumb の @ コメントは対象外)。
  * 大文字と小文字は区別する (コンパイラと同じ)。
  *
  * - ラベル名が英数字と _ でない: error
  * - 同じラベルの2回目以降の定義: error
- * - 定義されていないラベルの参照: warning
+ * - 定義されていないラベルの参照: error (コンパイラも Undefined label で止まる)
  * - どこからも参照されていない定義: information
  */
 export function checkLabels(infos: LineInfo[]): Problem[] {
@@ -449,7 +471,7 @@ export function checkLabels(infos: LineInfo[]): Problem[] {
             ...ref,
             message: `ラベル @${ref.name} は定義されていません (#Org @${ref.name} が必要です)` +
                 (sameIgnoringCase ? `。大文字と小文字は区別されます (@${sameIgnoringCase} は定義されています)` : ""),
-            severity: "warning",
+            severity: "error",
         });
     }
 

@@ -4,7 +4,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-    parseLines, checkLabels, checkThumb, findCommandSpans, parseCommandsCsv, debounceByKey, Problem,
+    parseLines, checkLabels, checkThumb, checkUnknownCommands, findCommandSpans, parseCommandsCsv, debounceByKey, Problem,
     completionPlace, completionCommands, CommandDef, parseCharTableCsv, tableEntryAt, CharTables, checkDeprecated,
 } from '../core';
 
@@ -78,6 +78,21 @@ suite('findCommandSpans (2-1・2-2: 命令の色)', () => {
     });
 });
 
+suite('checkUnknownCommands (commands.csv にない命令)', () => {
+    const names = new Set(["wait", "#org", "#text", "#endtext"]);
+    const check = (doc: string[], set = names) =>
+        checkUnknownCommands(parseLines(doc), set).map(p => [p.severity, p.line, p.start, p.end, p.message]);
+
+    test('行の先頭の語が命令になければ error。大文字と小文字は区別しない。引数・コメント・ブロックの中は見ない', () => {
+        assert.deepStrictEqual(check(["  FooBar 1 // c", "WAIT Foo", "// Bar", "#Text", "Baz", "#EndText", "Wait // Qux"]),
+            [["error", 0, 2, 8, "FooBar は commands.csv にない命令です"]]);
+    });
+
+    test('命令を読み込めていないとき (空) は何も出さない', () => {
+        assert.deepStrictEqual(check(["FooBar 1"], new Set()), []);
+    });
+});
+
 suite('checkLabels (2-3: ラベルの診断)', () => {
     test('定義と参照がそろっていれば何も出さない', () => {
         assert.deepStrictEqual(labels(["Goto @main", "#Org @main", "End"]), []);
@@ -86,14 +101,14 @@ suite('checkLabels (2-3: ラベルの診断)', () => {
     test('大文字と小文字は区別する (違う場合は案内を付ける)', () => {
         const problems = labels(["#Org @Main", "Goto @main", "Goto @Main"]);
         assert.strictEqual(problems.length, 1);
-        assert.strictEqual(problems[0].severity, "warning");
+        assert.strictEqual(problems[0].severity, "error");
         assert.strictEqual(problems[0].line, 1);
         assert.match(problems[0].message, /@main は定義されていません.*@Main は定義されています/);
     });
 
-    test('未定義の参照は warning、範囲は @ から名前の終わりまで', () => {
+    test('未定義の参照は error (コンパイラも止まる)、範囲は @ から名前の終わりまで', () => {
         assert.deepStrictEqual(labels(["  Goto @nowhere // c"]).map(p => [p.severity, p.line, p.start, p.end]),
-            [["warning", 0, 7, 15]]);
+            [["error", 0, 7, 15]]);
     });
 
     test('二重定義は2回目の定義を error にする', () => {
