@@ -105,46 +105,61 @@ function parseCsvWithHeader(text: string):
     return { headers, rows, lineNumbers, hasExtra };
 }
 
+/** commands.csv の書き誤り。line はファイルの行番号 (1 から) */
+export interface CsvProblem {
+    line: number;
+    severity: "error" | "warning";
+    message: string;
+}
+
+/** 出力パネルと通知に出す形 (行番号を付ける) */
+export function formatCsvProblem(problem: CsvProblem): string {
+    return `commands.csv の ${problem.line} 行目: ${problem.message}`;
+}
+
 /**
  * commands.csv の書き誤りを調べる (コンパイラの CommandTable と同じ規則)。
- * - errors:   同じ name の行 (大文字小文字は区別しない)。コンパイラはエラーで止まる
- * - warnings: 名前の空白・見出しより多い列・読めない args 列 (エラーにはならないが書き誤りと思われるもの)と、
- *             同じ opcode で args が違う行 (逆コンパイルには先の行を使う)
+ * - error:   同じ name の行 (大文字小文字は区別しない)。その命令を使うとコンパイラはエラーで止まる
+ * - warning: 名前の空白・見出しより多い列・読めない args 列 (書き誤りと思われるもの)と、
+ *            同じ opcode で args が違う行 (逆コンパイルには先の行を使う)
  */
-export function checkCommandsCsv(text: string): { errors: string[]; warnings: string[] } {
-    const errors: string[] = [];
-    const warnings: string[] = [];
+export function checkCommandsCsv(text: string): CsvProblem[] {
+    const problems: CsvProblem[] = [];
     const table = parseCsvWithHeader(text);
     if (table === null) {
-        return { errors, warnings };
+        return problems;
     }
     const byName = new Map<string, number>();     // 命令名 (小文字) → rows の添字
     const byOpcode = new Map<number, number>();   // opcode → rows の添字
     table.rows.forEach((row, i) => {
         const line = table.lineNumbers[i];
+        const warn = (message: string) => problems.push({ line, severity: "warning", message });
+
+        // 書き誤りと思われる行
+        if (/\s/.test(row.name)) {
+            warn(`命令名「${row.name}」に空白があります。スクリプトでは使えません`);
+        }
+        if (table.hasExtra[i]) {
+            warn(`${row.name} は見出しより列が多く、余った値は使われません (, を含む値は " で囲みます)`);
+        }
+        if (!row.name.startsWith("#") && !isArgsSpecValid(row.args ?? "")) {
+            warn(`${row.name} の args 列 (${row.args}) を読めません。この命令を使うとコンパイラはエラーで止まります`);
+        }
+
+        // 同じ名前の行は、どちらを使うか決められない (コンパイラは後の行を登録しない)
         const key = row.name.toLowerCase();
         const sameName = byName.get(key);
         if (sameName !== undefined) {
             const first = table.rows[sameName];
             const note = first.name !== row.name ? " (大文字と小文字は区別しません)" : "";
-            errors.push(`commands.csv の ${line} 行目: 命令名 ${row.name} は ` +
-                `${table.lineNumbers[sameName]} 行目の ${first.name} と同じです${note}`);
+            problems.push({
+                line, severity: "error",
+                message: `命令名 ${row.name} は ${table.lineNumbers[sameName]} 行目の ${first.name} と同じです${note}。` +
+                    `この命令を使うとコンパイラはエラーで止まります`,
+            });
             return;
         }
         byName.set(key, i);
-
-        // エラーにはならないが、書き誤りと思われる行
-        if (/\s/.test(row.name)) {
-            warnings.push(`commands.csv の ${line} 行目: 命令名「${row.name}」に空白があります。スクリプトでは使えません`);
-        }
-        if (table.hasExtra[i]) {
-            warnings.push(`commands.csv の ${line} 行目: ${row.name} は見出しより列が多く、余った値は使われません ` +
-                `(, を含む値は " で囲みます)`);
-        }
-        if (!row.name.startsWith("#") && !isArgsSpecValid(row.args ?? "")) {
-            warnings.push(`commands.csv の ${line} 行目: ${row.name} の args 列 (${row.args}) を読めません。` +
-                `この命令を使うとコンパイラはエラーで止まります`);
-        }
 
         // # の命令と、opcode のない複合命令は逆コンパイルに使わない
         const opcodeText = (row.opcode ?? "").trim();
@@ -162,12 +177,11 @@ export function checkCommandsCsv(text: string): { errors: string[]; warnings: st
         const firstArgs = first.args ?? "";
         if (argsSpecKey(args) !== argsSpecKey(firstArgs)) {
             const hex = opcode.toString(16).toUpperCase().padStart(2, "0");
-            warnings.push(`commands.csv の ${line} 行目: ${row.name} は ` +
-                `${table.lineNumbers[sameOpcode]} 行目の ${first.name} と opcode (0x${hex}) が同じで、` +
+            warn(`${row.name} は ${table.lineNumbers[sameOpcode]} 行目の ${first.name} と opcode (0x${hex}) が同じで、` +
                 `args が違います (${args} と ${firstArgs})。逆コンパイルでは ${first.name} を使います`);
         }
     });
-    return { errors, warnings };
+    return problems;
 }
 
 /** args 列を読めるか (固定のバイト列 {12AB} の16進も確かめる。コンパイラが使った行で止まる誤りがないか) */
@@ -831,16 +845,19 @@ function parseArgNumber(text: string): bigint | null | undefined {
  * - #RamScript での、ラベルの絶対アドレス (A・T)
  * - 仮想アドレスの基準 (B を持つ命令。SetVirtualAddress) より前の、仮想アドレス (V) のラベル
  * - 数値の書き方の誤りと、引数の大きさに収まらない値
- * - args 列を読めない命令 (commands.csv の誤り)
- * 対象は # で始まらない命令だけ (#Org などはコンパイラが別に扱う)。
+ * - args 列を読めない命令と、同じ名前の行が複数ある命令 (commands.csv の誤り)
+ * 対象は # で始まらない命令だけ (#Org などはコンパイラが別に扱う。ただし同じ名前の行は # の命令も調べる)。
  * ラベル名の書き方と未定義のラベルは checkLabels が調べる
  */
 export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): Problem[] {
     // 同じ名前の行があれば先の行を使う (commands.csv の重複は checkCommandsCsv が知らせる)
     const defs = new Map<string, CommandDef>();
+    const duplicates = new Set<string>();
     for (const cmd of commands) {
         const key = cmd.name.toLowerCase();
-        if (!defs.has(key)) {
+        if (defs.has(key)) {
+            duplicates.add(key);
+        } else {
             defs.set(key, cmd);
         }
     }
@@ -858,12 +875,17 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
             ramScript = true;
         }
         const def = defs.get(name);
-        if (!def || name.startsWith("#")) {
-            return;
-        }
         const error = (token: Token, message: string, last: Token = token) => problems.push({
             line, start: token.start, end: last.start + last.text.length, severity: "error", message,
         });
+        // 同じ名前の行が複数ある命令は、使った行でコンパイラが止まる (# の命令も同じ)
+        if (duplicates.has(name)) {
+            error(first, `commands.csv に ${def!.name} の行が複数あるため、コンパイルできません`);
+            return;
+        }
+        if (!def || name.startsWith("#")) {
+            return;
+        }
         // args 列を読めない命令 (固定のバイト列の誤りも含む) は、使った行でコンパイラが止まる
         const items = isArgsSpecValid(def.args ?? "") ? parseArgsSpec(def.args ?? "") : null;
         if (!items) {

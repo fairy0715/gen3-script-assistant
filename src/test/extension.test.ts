@@ -272,20 +272,27 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
             await waitFor(() => completionNames(sample), names => !names.includes("Foo")), ALL_COMMANDS);
     });
 
-    test('commands.csv に同じ名前の行があっても、先の行で補完・診断・ホバーを続ける', async () => {
-        // 後の WAIT (引数 1 バイト) ではなく、先の Wait (2 バイト) で調べる。Marker は読み込み直しを待つ目印
+    test('commands.csv に同じ名前の行があると、CSV のその行と使った行をエラーにし、補完・ホバーは先の行で続ける', async () => {
+        // Marker は読み込み直しを待つ目印
+        const csvUri = vscode.Uri.file(csvPath);
+        assert.deepStrictEqual(vscode.languages.getDiagnostics(csvUri), []);
+        const duplicateLine = csvOriginal.split(/\r?\n/).length - 1;    // 書き足した WAIT の行 (0 から)
         fs.appendFileSync(csvPath, "WAIT,28,1,重複,\"**WAIT** 重複\"\r\nMarker,F0,,,\r\n");
         const names = await waitFor(() => completionNames(sample), n => n.includes("Marker"));
         assert.deepStrictEqual(names, [...ALL_COMMANDS, "Marker"].sort());   // 補完は先の Wait だけ
-        const editor = await openUntitled("#RamScript\nWait 300\nWait 70000\nEnd");
-        assert.deepStrictEqual(await waitFor(() => diagnosticsOf(editor.document), d => d.length > 0), ["2:Error"]);
+        assert.deepStrictEqual(vscode.languages.getDiagnostics(csvUri).map(d => `${d.range.start.line}:${
+            vscode.DiagnosticSeverity[d.severity]}`), [`${duplicateLine}:Error`]);
+        const editor = await openUntitled("#RamScript\nWait 300\nEnd");
+        assert.deepStrictEqual(await waitFor(() => diagnosticsOf(editor.document), d => d.length > 0), ["1:Error"]);
         const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
             "vscode.executeHoverProvider", editor.document.uri, new vscode.Position(1, 1));
         const hoverText = hovers.flatMap(h => h.contents.map(c => typeof c === "string" ? c : c.value)).join("\n");
         assert.ok(hoverText.includes("フレーム数") && !hoverText.includes("重複"), hoverText);
         await closeEditor();
+        // 直せば CSV の診断も消える
         fs.writeFileSync(csvPath, csvOriginal);
         await waitFor(() => completionNames(sample), n => !n.includes("Marker"));
+        assert.deepStrictEqual(vscode.languages.getDiagnostics(csvUri), []);
     });
 
     test('読み込めないパスでは命令がなくなる。compiler.py を指定したときはそのフォルダを使う', async () => {

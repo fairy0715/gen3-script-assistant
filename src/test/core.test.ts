@@ -6,7 +6,7 @@ import * as path from 'path';
 import {
     parseLines, checkLabels, checkThumb, checkUnknownCommands, checkBlocks, findCommandSpans, parseCommandsCsv, debounceByKey, Problem,
     completionPlace, completionCommands, CommandDef, parseCharTableCsv, tableEntryAt, CharTables, checkDeprecated,
-    checkArgs, parseArgsSpec, assignArgTypes, checkCommandsCsv,
+    checkArgs, parseArgsSpec, assignArgTypes, checkCommandsCsv, formatCsvProblem,
 } from '../core';
 
 const COMMANDS = new Set(["#org", "#static", "#text", "#endtext", "#braille", "#endbraille",
@@ -208,10 +208,11 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
         assert.strictEqual(parseArgsSpec("(12"), null);
     });
 
-    test('同じ名前の命令が複数あれば先の行で調べる (大文字と小文字は区別しない)', () => {
+    test('同じ名前の命令が複数あれば、引数は調べずに命令をエラーにする (大文字と小文字は区別しない)', () => {
         const dup = [{ name: "Wait", args: "2" }, { name: "WAIT", args: "1" }].map(c => ({ detail: "", ...c }));
-        assert.deepStrictEqual(checkArgs(parseLines(["#RamScript", "wait 300"]), dup), []);
-        assert.strictEqual(checkArgs(parseLines(["#RamScript", "wait 70000"]), dup).length, 1);
+        assert.deepStrictEqual(checkArgs(parseLines(["#RamScript", "wait 70000"]), dup)
+            .map(p => [p.line, p.start, p.end, p.message]),
+            [[1, 0, 4, "commands.csv に Wait の行が複数あるため、コンパイルできません"]]);
     });
 
     test('省略できるまとまりは、残りの引数が足りるときだけ前から使う (コンパイラと同じ)', () => {
@@ -228,6 +229,16 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
             "Trainer 0 1 0 0x08000010", "Trainer 0 1 0 0x08000010 @main", "'Message @main 4", "Pair 1", "Pair 1 2 3",
             "Wait ６０", "FooBar 1 2", "SetVirtualAddress 0x02000061", "VirtualGoto @main",
         ]), []);
+    });
+
+    test('同じ名前の行が複数ある命令は、使った行をエラーにする (# の命令も。コンパイラが止まるため)', () => {
+        const commands = parseCommandsCsv(
+            "name,opcode,args,detail,hover\nWait,28,2,,\nwait,29,1,,\n\"#Org\",,,,\n\"#ORG\",,,,\nEnd,02,,,\n");
+        assert.deepStrictEqual(checkArgs(parseLines(["WAIT 1", "End", "  #org @a"]), commands)
+            .map(p => [p.line, p.start, p.end, p.message]), [
+            [0, 0, 4, "commands.csv に Wait の行が複数あるため、コンパイルできません"],
+            [2, 2, 6, "commands.csv に #Org の行が複数あるため、コンパイルできません"],
+        ]);
     });
 
     test('args 列を読めない命令 (固定のバイト列の誤りも含む) は、使った行をエラーにする (コンパイラが止まるため)', () => {
@@ -416,7 +427,15 @@ suite('parseCommandsCsv (A1: commands.csv を直接読む)', () => {
 });
 
 suite('checkCommandsCsv (commands.csv の書き誤り)', () => {
-    const check = (body: string) => checkCommandsCsv("name,opcode,args,detail,hover\r\n" + body);
+    /** エラーと警告を、出力パネルに出す形 (行番号付き) で分ける */
+    const split = (text: string) => {
+        const problems = checkCommandsCsv(text);
+        return {
+            errors: problems.filter(p => p.severity === "error").map(formatCsvProblem),
+            warnings: problems.filter(p => p.severity === "warning").map(formatCsvProblem),
+        };
+    };
+    const check = (body: string) => split("name,opcode,args,detail,hover\r\n" + body);
     /** 同じ opcode の警告だけ (解析できない args の行には、args の警告も出るため) */
     const sameOpcode = (warnings: string[]) => warnings.filter(w => w.includes("opcode ("));
 
@@ -500,9 +519,21 @@ suite('checkCommandsCsv (commands.csv の書き誤り)', () => {
     ];
     for (const [body, message] of sameNames) {
         test(`同じ名前の行はエラー: ${message}`, () => {
-            assert.deepStrictEqual(check(body), { errors: [message], warnings: [] });
+            assert.deepStrictEqual(check(body),
+                { errors: [message + "。この命令を使うとコンパイラはエラーで止まります"], warnings: [] });
         });
     }
+
+    test('行番号と重大度を「問題」パネル用に返す (同じ名前の行の書き誤りも警告する)', () => {
+        assert.deepStrictEqual(checkCommandsCsv(
+            "name,opcode,args,detail,hover\nWait,28,2,,\n# x\nW ait,28,2,,\nwait,29,1X,,\n"), [
+            { line: 4, severity: "warning", message: "命令名「W ait」に空白があります。スクリプトでは使えません" },
+            { line: 5, severity: "warning",
+                message: "wait の args 列 (1X) を読めません。この命令を使うとコンパイラはエラーで止まります" },
+            { line: 5, severity: "error", message: "命令名 wait は 2 行目の Wait と同じです (大文字と小文字は区別しません)。" +
+                "この命令を使うとコンパイラはエラーで止まります" },
+        ]);
+    });
 
     test('同じ名前の行は opcode の比較に使わない。3つ目もエラー', () => {
         // 2 行目の Wait (28) と 3 行目の Wait (28, 引数違い) は名前のエラーだけ。4 行目は 3 行目ではなく 2 行目と比べる
@@ -562,7 +593,7 @@ suite('checkCommandsCsv (commands.csv の書き誤り)', () => {
         if (!fs.existsSync(csvPath)) {
             this.skip();
         }
-        assert.deepStrictEqual(checkCommandsCsv(fs.readFileSync(csvPath, "utf8")), { errors: [], warnings: [] });
+        assert.deepStrictEqual(checkCommandsCsv(fs.readFileSync(csvPath, "utf8")), []);
     });
 });
 

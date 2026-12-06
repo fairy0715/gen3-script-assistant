@@ -4,7 +4,9 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
-import { parseCommandsCsv, parseCharTableCsv, checkCommandsCsv, CommandDef, CharTables, EMPTY_TABLES } from './core';
+import {
+    parseCommandsCsv, parseCharTableCsv, checkCommandsCsv, formatCsvProblem, CommandDef, CharTables, EMPTY_TABLES,
+} from './core';
 
 /** commands.csv と同じフォルダにある文字表・点字表のファイル名 */
 const TABLE_FILES: Record<keyof CharTables, string> = {
@@ -16,6 +18,7 @@ const TABLE_FILES: Record<keyof CharTables, string> = {
  * commands.csv から読み込んだ命令の一覧と、同じフォルダの文字表・点字表。
  * - CSV は設定 (gen3script.compilerPath) の gen3-script-compiler のフォルダの data から読む
  * - CSV が変わったら読み込み直し、onDidChange で知らせる (色分けの更新などはこれを受けて行う)
+ * - commands.csv の書き誤りは、CSV のその行の診断として「問題」パネルに出す
  */
 export class CommandStore implements vscode.Disposable {
     private list: CommandDef[] = [];
@@ -23,6 +26,7 @@ export class CommandStore implements vscode.Disposable {
     private byName = new Map<string, CommandDef>();     // 命令名 (小文字) → 命令
     private nameSet = new Set<string>();                // 命令名 (小文字)
     private readonly changeEmitter = new vscode.EventEmitter<void>();
+    private readonly csvDiagnostics = vscode.languages.createDiagnosticCollection("gen3script-csv");
     /** 命令の一覧を読み込み直したとき */
     readonly onDidChange = this.changeEmitter.event;
 
@@ -63,6 +67,7 @@ export class CommandStore implements vscode.Disposable {
         if (rewatch) {
             this.watch(csvPath);
         }
+        this.csvDiagnostics.clear();
 
         const openSettings = "設定を開く";
         const offerSettings = (choice: string | undefined) => {
@@ -93,14 +98,24 @@ export class CommandStore implements vscode.Disposable {
         this.set(commands, tables);
 
         this.log.info(`commands.csv を読み込みました (${this.list.length} 件): ${csvPath}`);
-        // 同じ名前の行はコンパイラが止まるので知らせる (拡張は先の行を使って動く)。同じ opcode の行の警告は記録だけ
+        // CSV の書き誤りは「問題」パネルと出力パネルに出す。同じ名前の行 (エラー) は通知もする
+        // (その命令を使うとコンパイラが止まる。拡張は先の行を使って動く)
         const problems = checkCommandsCsv(text);
-        problems.errors.forEach(message => this.log.error(message));
-        problems.warnings.forEach(message => this.log.warn(message));
-        if (problems.errors.length > 0) {
-            const more = problems.errors.length > 1 ? ` (ほか ${problems.errors.length - 1} 件)` : "";
-            void vscode.window.showErrorMessage(
-                `Gen3 Script: ${problems.errors[0]}${more}。コンパイラはエラーで止まります`);
+        const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+        this.csvDiagnostics.set(vscode.Uri.file(csvPath), problems.map(p => new vscode.Diagnostic(
+            new vscode.Range(p.line - 1, 0, p.line - 1, lines[p.line - 1]?.length ?? 0), p.message,
+            p.severity === "error" ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning)));
+        for (const p of problems) {
+            if (p.severity === "error") {
+                this.log.error(formatCsvProblem(p));
+            } else {
+                this.log.warn(formatCsvProblem(p));
+            }
+        }
+        const errors = problems.filter(p => p.severity === "error");
+        if (errors.length > 0) {
+            const more = errors.length > 1 ? ` (ほか ${errors.length - 1} 件。「問題」パネルに出ています)` : "";
+            void vscode.window.showErrorMessage(`Gen3 Script: ${formatCsvProblem(errors[0])}${more}`);
         }
         if (showMessage) {
             void vscode.window.showInformationMessage(`commands.csv を読み込みました (${this.list.length} 件)`);
@@ -115,6 +130,7 @@ export class CommandStore implements vscode.Disposable {
             this.reloadTimer = null;
         }
         this.changeEmitter.dispose();
+        this.csvDiagnostics.dispose();
     }
 
     /**
