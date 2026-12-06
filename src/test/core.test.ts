@@ -553,6 +553,31 @@ suite('checkCommandsCsv (commands.csv の書き誤り)', () => {
         });
     }
 
+    // コンパイラの tests/test_api.py と同じ組み合わせ
+    const noOpcodeRows: [string, boolean][] = [
+        ["Foo,,1,,", true],                 // opcode の書き忘れ
+        ["Foo,,A{00},,", true],
+        ["Foo,,(1),,", true],
+        ["Foo,,,,", true],                  // 何も出力しない
+        ["Foo,-,1,,", false],               // 引数だけを出力する命令
+        ["Foo, - ,A,,", false],
+        ["Foo,-,,,", false],
+        ["'Msg,,{0F00}A{09}1,,", false],    // 複合命令
+        ["'Msg,,{0F}1,,", false],
+        ["Foo,,1X,,", false],               // args を読めない行は args の警告だけ
+        ["\"#Org\",,,,", false],
+    ];
+    for (const [row, warned] of noOpcodeRows) {
+        test(`opcode が空で args が固定のバイト列で始まらない行を警告する: ${row}`, () => {
+            const name = row.split(",")[0].replace(/"/g, "");
+            const warnings = check(`# コメント\n${row}\n`).warnings.filter(w => w.includes("opcode が空"));
+            assert.deepStrictEqual(warnings, warned
+                ? [`commands.csv の 3 行目: ${name} は opcode が空で、args が固定のバイト列 {..} で始まりません。` +
+                    `opcode を書くか、引数だけを出力する命令なら opcode 列に - と書きます`]
+                : []);
+        });
+    }
+
     test('# の命令の args 列は調べない', () => {
         assert.deepStrictEqual(check('"#Org",,XYZ,,\n'), { errors: [], warnings: [] });
     });
