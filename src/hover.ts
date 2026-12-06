@@ -3,7 +3,7 @@
 
 import * as vscode from 'vscode';
 import { CommandStore } from './commandStore';
-import { completionPlace, tableEntryAt } from './core';
+import { completionPlace, tableEntryAt, hoverToMarkdown } from './core';
 import { documentLines } from './documentLines';
 
 // ===============================
@@ -24,7 +24,7 @@ export function registerHoverProvider(context: vscode.ExtensionContext, store: C
                 if (place === "text" || place === "braille") {
                     const entry = tableEntryAt(line, position.character, store.tables[place]);
                     if (entry) {
-                        const md = new vscode.MarkdownString(entry.hover.replace(/\\n/g, "\n"));
+                        const md = new vscode.MarkdownString(hoverToMarkdown(entry.hover));
                         if (entry.opcode) {
                             md.appendMarkdown(`\n\nバイト列: \`${entry.opcode.trim()}\``);
                         }
@@ -51,7 +51,7 @@ export function registerHoverProvider(context: vscode.ExtensionContext, store: C
                 // 大文字小文字を区別せずに Hover を表示
                 const cmd = store.find(word);
                 if (cmd) {
-                    const md = new vscode.MarkdownString(cmd.hover.replace(/\\n/g, "\n"));
+                    const md = new vscode.MarkdownString(hoverToMarkdown(cmd.hover));
                     return new vscode.Hover(md);
                 }
             }

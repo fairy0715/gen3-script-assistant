@@ -2,5 +2,5 @@ name,opcode,detail,hover
 #結合テスト用の文字表 (commands.csv と同じフォルダから読む)
 
 あ,01,,
-[Player],FD 01,プレイヤー名,"**[Player]**\\nプレイヤー名を表示する"
-\n,FE,改行,"**改行**\\n改行を行う"
+[Player],FD 01,プレイヤー名,"**[Player]**\nプレイヤー名を表示する"
+\n,FE,改行,"**改行**\n改行を行う"

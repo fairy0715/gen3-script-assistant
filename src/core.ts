@@ -309,6 +309,36 @@ export function checkCharTableCsv(text: string): CsvProblem | null {
     return checkHeader(table, TABLE_COLUMNS, TABLE_HEADER);
 }
 
+/**
+ * CSV の hover 列を、ホバーに出す Markdown にする。
+ * - hover は Markdown で書く。改行は \n。続けた \n\n は段落の区切り (空行) にする
+ * - \ は Markdown の規則のまま (\\ で \ を表示する)。そのため \\n は「\ の表示」と n で、改行にしない
+ */
+export function hoverToMarkdown(hover: string): string {
+    let result = "";
+    let newlines = 0;   // 続けて書かれた \n の数
+    for (let i = 0; i < hover.length; i++) {
+        if (hover[i] === "\\" && hover[i + 1] === "n") {
+            newlines++;
+            i++;
+            continue;
+        }
+        if (newlines > 0) {
+            // 改行1つは行末の \ (Markdown の強制改行)。本来の Markdown の改行1つは前の行とつながるため
+            result += newlines === 1 ? "\\\n" : "\n\n";
+            newlines = 0;
+        }
+        if (hover[i] === "\\" && i + 1 < hover.length) {
+            // Markdown のエスケープ (\\ や \* など) は2文字まとめて残す
+            result += hover[i] + hover[i + 1];
+            i++;
+        } else {
+            result += hover[i];
+        }
+    }
+    return result;   // 末尾の改行は表示に影響しないので捨てる
+}
+
 /** 説明 (detail) にこの印がある命令・文字は非推奨 */
 export const DEPRECATED_MARK = "（非推奨）";
 

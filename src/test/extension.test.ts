@@ -141,7 +141,7 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
             "vscode.executeHoverProvider", sample.uri, new vscode.Position(2, 5));
         const text = hovers.flatMap(h => h.contents)
             .map(c => typeof c === "string" ? c : c.value).join("\n");
-        // CSV の \\n は「\ + 改行」(Markdown の行末の \ は改行) になる
+        // CSV の \n は「\ + 改行」(Markdown の行末の \ は改行) になる
         assert.match(text, /\*\*Wait\*\* \[フレーム数\]\\\n指定したフレーム数だけ待つ/);
         // CSV の内容からコマンドのリンクを実行できないようにする
         assert.ok(hovers.flatMap(h => h.contents)

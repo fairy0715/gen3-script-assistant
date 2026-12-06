@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {
     parseLines, checkLabels, checkThumb, checkUnknownCommands, checkBlocks, findCommandSpans, parseCommandsCsv, debounceByKey, Problem,
+    hoverToMarkdown,
     completionPlace, completionCommands, CommandDef, parseCharTableCsv, checkCharTableCsv, tableEntryAt, CharTables,
     checkDeprecated,
     checkArgs, parseArgsSpec, assignArgTypes, checkCommandsCsv, formatCsvProblem,
@@ -457,6 +458,8 @@ suite('parseCommandsCsv (A1: commands.csv を直接読む)', () => {
             assert.ok(names.includes(name), name);
         }
         assert.ok(rows.every(r => r.hover !== undefined && r.detail !== undefined));
+        // hover の改行は \n (前の書き方 \\n は \n という文字の表示になる)
+        assert.deepStrictEqual(rows.filter(r => r.hover.includes("\\\\n")).map(r => r.name), []);
     });
 });
 
@@ -629,6 +632,28 @@ suite('checkCommandsCsv (commands.csv の書き誤り)', () => {
         }
         assert.deepStrictEqual(checkCommandsCsv(fs.readFileSync(csvPath, "utf8")), []);
     });
+});
+
+suite('hoverToMarkdown (CSV の hover 列の改行)', () => {
+    // 左が CSV に書いた値 (TypeScript の文字列なので \ は \\ と書いている)
+    const cases: [string, string, string][] = [
+        ["改行1つは行末の \\ (Markdown の強制改行)", "**Wait** [nn]\\n待つ", "**Wait** [nn]\\\n待つ"],
+        ["続けた改行は段落の区切り", "上\\n\\n下", "上\n\n下"],
+        ["3つ以上でも段落の区切り1つ", "上\\n\\n\\n下", "上\n\n下"],
+        ["\\\\ は Markdown の \\ の表示のまま残し、\\\\n は改行にしない", "a\\\\nb", "a\\\\nb"],
+        ["\\\\ の後ろの \\n は改行", "a\\\\\\nb", "a\\\\\\\nb"],
+        ["Markdown のエスケープはそのまま", "\\*強調しない\\*", "\\*強調しない\\*"],
+        ["コードの中でも改行にする", "`a\\nb`", "`a\\\nb`"],
+        ["\\n 以外の \\ はそのまま", "`\\/\\/` と書く", "`\\/\\/` と書く"],
+        ["末尾の改行は捨てる。末尾の \\ は残す", "a\\n", "a"],
+        ["末尾の \\ は残す", "a\\", "a\\"],
+        ["改行なし", "**End**", "**End**"],
+    ];
+    for (const [title, hover, markdown] of cases) {
+        test(title, () => {
+            assert.strictEqual(hoverToMarkdown(hover), markdown);
+        });
+    }
 });
 
 suite('parseCharTableCsv / tableEntryAt (文字表・点字表)', () => {

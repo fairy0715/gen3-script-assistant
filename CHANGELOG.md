@@ -2,10 +2,11 @@
 
 ## [未リリース]
 
-### 互換性のない変更 (設定の見直しが必要)
+### 互換性のない変更 (設定・CSV の見直しが必要)
 
 - 設定 `gen3script.commandsCsvPath` (commands.csv のパス) をなくし、`gen3script.compilerPath` (gen3-script-compiler のフォルダ) にした。更新したら、新しい設定にコンパイラのフォルダ (例: `C:\Users\user\gen3-script-compiler`) を指定し直す。フォルダの `data` から commands.csv・文字表・点字表を読む。`compiler.py` を指定したときは、そのファイルのあるフォルダを使う
   - 既定値は空 (以前の `example/commands.csv` は実際には使えなかった)。未設定のときは「設定を開く」ボタン付きで案内する。相対パスはワークスペースのフォルダを基準にする (ワークスペースの設定にも書ける)
+- CSV の `hover` 列の改行は `\n` と書く (以前は `\\n`)。`\` は Markdown の規則のままで、`\\n` は `\n` という文字の表示になる。続けた `\n\n` は段落を空ける。自分で編集した commands.csv などは、`\\n` を `\n` に書き換える (新しい gen3-script-compiler の CSV は書き換え済み)。以前 `\n` と書いて改行されなかった所は、改行されるようになる
 
 ### 追加
 

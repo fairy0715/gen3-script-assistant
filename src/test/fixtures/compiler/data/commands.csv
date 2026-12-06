@@ -7,6 +7,6 @@ name,opcode,args,detail,hover
 "#Raw",,,バイナリ配置,"**#Raw** [バイナリ列]"
 "#Text",,,テキスト開始,"**#Text**"
 "#EndText",,,テキスト終了,"**#EndText**"
-Wait,28,2,ウェイト,"**Wait** [フレーム数]\\n指定したフレーム数だけ待つ"
+Wait,28,2,ウェイト,"**Wait** [フレーム数]\n指定したフレーム数だけ待つ"
 End,02,,終了,"**End**"
 Goto,05,A,ジャンプ,"**Goto** @[ラベル名]"
