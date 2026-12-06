@@ -246,6 +246,13 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         await closeEditor();
     });
 
+    test('診断: 命令の引数を commands.csv の args 列の型で調べる (数・大きさ・#RamScript のラベル)', async () => {
+        const editor = await openUntitled("#RamScript\nWait 70000\nWait\nGoto @a\n#Org @a\nWait 60\nEnd");
+        assert.deepStrictEqual(await waitFor(() => diagnosticsOf(editor.document), d => d.length >= 3),
+            ["1:Error", "2:Error", "3:Error"]);
+        await closeEditor();
+    });
+
     test('文書を閉じると、その文書の診断を消す', async () => {
         const editor = await openUntitled("#RamScript\n#Thumb\n    rev r0, r0\n#EndThumb");
         const uri = editor.document.uri;

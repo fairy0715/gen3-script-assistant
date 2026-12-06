@@ -9,4 +9,4 @@ name,opcode,args,detail,hover
 "#EndText",,,テキスト終了,"**#EndText**"
 Wait,28,2,ウェイト,"**Wait** [フレーム数]\\n指定したフレーム数だけ待つ"
 End,02,,終了,"**End**"
-Goto,05,4,ジャンプ,"**Goto** @[ラベル名]"
+Goto,05,A,ジャンプ,"**Goto** @[ラベル名]"

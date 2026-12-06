@@ -591,6 +591,177 @@ export function checkLabels(infos: LineInfo[]): Problem[] {
 }
 
 // ===============================
+// 命令の引数 (commands.csv の args 列)
+// ===============================
+
+/** 引数の型 (コンパイラの ARG_TYPES と同じ。書き方はコンパイラの README) */
+const ARG_TYPES = ["1", "2", "4", "A", "V", "T", "B"];
+/** ラベルを書ける型 */
+const LABEL_ARG_TYPES = ["A", "V", "T"];
+
+/** args 列の1要素。optional は省略できるまとまり ( ... )。固定のバイト列 {12AB} は引数を取らないので含めない */
+export interface ArgItem {
+    optional: boolean;
+    types: string[];
+}
+
+/** args 列を読む (コンパイラの parse_args_spec と同じ規則)。書き方が誤っていれば null */
+export function parseArgsSpec(spec: string): ArgItem[] | null {
+    const items: ArgItem[] = [];
+    let i = 0;
+    while (i < spec.length) {
+        const ch = spec[i];
+        if (ch === "(" || ch === "{") {
+            const close = spec.indexOf(ch === "(" ? ")" : "}", i);
+            if (close === -1) {
+                return null;
+            }
+            if (ch === "(") {
+                const types = [...spec.slice(i + 1, close)];
+                if (!types.every(t => ARG_TYPES.includes(t))) {
+                    return null;
+                }
+                items.push({ optional: true, types });
+            }
+            i = close + 1;
+        } else if (ARG_TYPES.includes(ch)) {
+            items.push({ optional: false, types: [ch] });
+            i++;
+        } else {
+            return null;
+        }
+    }
+    return items;
+}
+
+/**
+ * 書いた count 個の引数に型を割り当てる。コンパイラと同じく前から順に、
+ * 省略できるまとまりは残りの引数がまとまりの数以上あるときだけ使う (一部だけは使わない)。
+ * types は割り当てた型 (引数が余るときは余った分を含まない)。few: 足りない / many: 余る
+ */
+export function assignArgTypes(items: ArgItem[], count: number): { types: string[]; error: "few" | "many" | null } {
+    const types: string[] = [];
+    for (const item of items) {
+        if (!item.optional) {
+            if (types.length >= count) {
+                return { types, error: "few" };
+            }
+            types.push(item.types[0]);
+        } else if (count - types.length >= item.types.length) {
+            types.push(...item.types);
+        }
+    }
+    return { types, error: types.length < count ? "many" : null };
+}
+
+/** 書ける引数の数 (例: "1 個"・"4〜7 個"・"0・3 個") */
+function argCountText(items: ArgItem[]): string {
+    const max = items.reduce((sum, item) => sum + item.types.length, 0);
+    const counts: number[] = [];
+    for (let n = 0; n <= max; n++) {
+        if (assignArgTypes(items, n).error === null) {
+            counts.push(n);
+        }
+    }
+    if (counts.length === 1) {
+        return `${counts[0]} 個`;
+    }
+    const contiguous = counts[counts.length - 1] - counts[0] === counts.length - 1;
+    return contiguous ? `${counts[0]}〜${counts[counts.length - 1]} 個` : `${counts.join("・")} 個`;
+}
+
+/** 数値の引数の値 (コンパイラの parse_int_token と同じ書き方)。書き方が誤っていれば null、値を求められない数字は undefined */
+function parseArgNumber(text: string): bigint | null | undefined {
+    if (/^0x/i.test(text)) {
+        return /^0x[0-9a-f]+$/i.test(text) ? BigInt(text) : null;
+    }
+    if (!/^\p{Nd}+$/u.test(text)) {
+        return null;
+    }
+    // コンパイラ (Python) は全角などの数字も10進として読む
+    const ascii = text.normalize("NFKC");
+    return /^[0-9]+$/.test(ascii) ? BigInt(ascii) : undefined;
+}
+
+/**
+ * 命令の引数を、commands.csv の args 列の型で調べる。どれもコンパイラがエラーで止まるもの:
+ * - 引数の数が合わない (Not enough arguments / Too many arguments)
+ * - ラベルを書けない引数 (1・2・4・B) のラベル
+ * - #RamScript での、ラベルの絶対アドレス (A・T)
+ * - 仮想アドレスの基準 (B を持つ命令。SetVirtualAddress) より前の、仮想アドレス (V) のラベル
+ * - 数値の書き方の誤りと、引数の大きさに収まらない値
+ * 対象は # で始まらない命令だけ (#Org などはコンパイラが別に扱う)。args 列を読めない命令は調べない。
+ * ラベル名の書き方と未定義のラベルは checkLabels が調べる
+ */
+export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): Problem[] {
+    const defs = new Map(commands.map(cmd => [cmd.name.toLowerCase(), cmd]));
+    const problems: Problem[] = [];
+    let ramScript = false;
+    let hasVirtualBase = false;
+
+    infos.forEach((info, line) => {
+        if (info.kind !== "code") {
+            return;
+        }
+        const [first, ...args] = info.tokens;
+        const name = first.text.toLowerCase();
+        if (name === "#ramscript") {
+            ramScript = true;
+        }
+        const def = defs.get(name);
+        const items = def && !name.startsWith("#") ? parseArgsSpec(def.args ?? "") : null;
+        if (!items) {
+            return;
+        }
+        const error = (token: Token, message: string, last: Token = token) => problems.push({
+            line, start: token.start, end: last.start + last.text.length, severity: "error", message,
+        });
+
+        const assigned = assignArgTypes(items, args.length);
+        if (assigned.error) {
+            const message = `${def!.name} の引数は ${argCountText(items)}です (${args.length} 個書かれています)`;
+            if (assigned.error === "few") {
+                error(first, message);
+            } else {
+                error(args[assigned.types.length], message, args[args.length - 1]);
+            }
+        }
+
+        assigned.types.forEach((type, index) => {
+            const token = args[index];
+            // 値が誤っていても基準は書いてあるので、後ろの V のラベルにはエラーを重ねない
+            if (type === "B") {
+                hasVirtualBase = true;
+            }
+            if (token.text.startsWith("@")) {
+                if (!LABEL_ARG_TYPES.includes(type)) {
+                    error(token, "この引数にはラベルを書けません (数値で書きます)");
+                } else if (type !== "V" && ramScript) {
+                    error(token, "#RamScript ではラベルの絶対アドレスを使えません (置かれる位置が決まらないため)。" +
+                        "VirtualGoto など Virtual 系の命令を使ってください");
+                } else if (type === "V" && !hasVirtualBase) {
+                    error(token, "仮想アドレスのラベルを使う前に、SetVirtualAddress で基準を決めてください");
+                }
+                return;
+            }
+            const value = parseArgNumber(token.text);
+            if (value === null) {
+                error(token, LABEL_ARG_TYPES.includes(type)
+                    ? "数値 (10進か 0x で始まる16進) かラベル (@名前) で書いてください"
+                    : "数値 (10進か 0x で始まる16進) で書いてください");
+                return;
+            }
+            const size = type === "1" || type === "2" ? Number(type) : 4;
+            const max = (1n << BigInt(8 * size)) - 1n;
+            if (value !== undefined && value > max) {
+                error(token, `値が大きすぎます (${size} バイトの引数は 0〜0x${max.toString(16).toUpperCase()} です)`);
+            }
+        });
+    });
+    return problems;
+}
+
+// ===============================
 // 色分け (命令の位置)
 // ===============================
 

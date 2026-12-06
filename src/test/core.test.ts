@@ -6,6 +6,7 @@ import * as path from 'path';
 import {
     parseLines, checkLabels, checkThumb, checkUnknownCommands, checkBlocks, findCommandSpans, parseCommandsCsv, debounceByKey, Problem,
     completionPlace, completionCommands, CommandDef, parseCharTableCsv, tableEntryAt, CharTables, checkDeprecated,
+    checkArgs, parseArgsSpec, assignArgTypes,
 } from '../core';
 
 const COMMANDS = new Set(["#org", "#static", "#text", "#endtext", "#braille", "#endbraille",
@@ -183,6 +184,75 @@ suite('checkLabels (2-3: ラベルの診断)', () => {
 
     test('コメントの中の @ は対象外', () => {
         assert.deepStrictEqual(labels(["End // Goto @nowhere"]), []);
+    });
+});
+
+suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる)', () => {
+    const cmds: CommandDef[] = [
+        { name: "#Org", args: "" }, { name: "#RamScript", args: "" },
+        { name: "Wait", args: "2" }, { name: "End", args: "" }, { name: "Goto", args: "A" },
+        { name: "GotoStd", args: "1" }, { name: "CallAsm", args: "T" }, { name: "SetVirtualAddress", args: "B" },
+        { name: "VirtualGoto", args: "V" }, { name: "Trainer", args: "122A(A)(A)(A)" },
+        { name: "'Message", args: "{0F00}A{09}1" }, { name: "Pair", args: "1(12)" }, { name: "Broken", args: "1X" },
+    ].map(c => ({ detail: "", ...c }));
+    const check = (doc: string[]) =>
+        checkArgs(parseLines(doc), cmds).map(p => [p.line, p.start, p.end, p.message]);
+
+    test('args 列を読む (固定のバイト列は引数にしない)。書き方の誤りは null', () => {
+        assert.deepStrictEqual(parseArgsSpec("{0F00}A{09}1"),
+            [{ optional: false, types: ["A"] }, { optional: false, types: ["1"] }]);
+        assert.deepStrictEqual(parseArgsSpec("1(12)"),
+            [{ optional: false, types: ["1"] }, { optional: true, types: ["1", "2"] }]);
+        assert.strictEqual(parseArgsSpec("1X"), null);
+        assert.strictEqual(parseArgsSpec("(12"), null);
+    });
+
+    test('省略できるまとまりは、残りの引数が足りるときだけ前から使う (コンパイラと同じ)', () => {
+        const items = parseArgsSpec("1(12)(1)")!;
+        assert.deepStrictEqual(assignArgTypes(items, 2), { types: ["1", "1"], error: null });
+        assert.deepStrictEqual(assignArgTypes(items, 3), { types: ["1", "1", "2"], error: null });
+        assert.deepStrictEqual(assignArgTypes(items, 0), { types: [], error: "few" });
+        assert.deepStrictEqual(assignArgTypes(items, 6), { types: ["1", "1", "2", "1"], error: "many" });
+    });
+
+    test('正しく書けていれば何も出さない (複合命令・省略・コメント・全角の数字・# の命令・ない命令・読めない args)', () => {
+        assert.deepStrictEqual(check([
+            "#Org @main", "Wait 60 // 1秒", "Wait 0xFFFF", "Goto @main", "Goto 0x08800000", "CallAsm @f",
+            "Trainer 0 1 0 0x08000010", "Trainer 0 1 0 0x08000010 @main", "'Message @main 4", "Pair 1", "Pair 1 2 3",
+            "Wait ６０", "FooBar 1 2", "Broken", "SetVirtualAddress 0x02000061", "VirtualGoto @main",
+        ]), []);
+    });
+
+    test('引数の数が合わない: 足りないときは命令に、余るときは余った引数に出す', () => {
+        assert.deepStrictEqual(check(["Wait", "  End 1 2", "Pair 1 2", "Trainer 0 1 0"]), [
+            [0, 0, 4, "Wait の引数は 1 個です (0 個書かれています)"],
+            [1, 6, 9, "End の引数は 0 個です (2 個書かれています)"],
+            [2, 7, 8, "Pair の引数は 1・3 個です (2 個書かれています)"],
+            [3, 0, 7, "Trainer の引数は 4〜7 個です (3 個書かれています)"],
+        ]);
+    });
+
+    test('ラベルを書けない引数のラベル、数値の書き方の誤り、大きすぎる値', () => {
+        assert.deepStrictEqual(check(["Wait @a", "Wait 0x", "Goto main", "Wait -1", "Wait 70000", "GotoStd 0x100",
+            "SetVirtualAddress @a"]).map(p => p[3]), [
+            "この引数にはラベルを書けません (数値で書きます)",
+            "数値 (10進か 0x で始まる16進) で書いてください",
+            "数値 (10進か 0x で始まる16進) かラベル (@名前) で書いてください",
+            "数値 (10進か 0x で始まる16進) で書いてください",
+            "値が大きすぎます (2 バイトの引数は 0〜0xFFFF です)",
+            "値が大きすぎます (1 バイトの引数は 0〜0xFF です)",
+            "この引数にはラベルを書けません (数値で書きます)",
+        ]);
+    });
+
+    test('#RamScript では A・T のラベルはエラー (V はよい)', () => {
+        assert.deepStrictEqual(check(["#RamScript", "SetVirtualAddress 0x02000061", "Goto @a", "CallAsm @a",
+            "VirtualGoto @a", "Goto 0x08000000"]).map(p => p[0]), [2, 3]);
+    });
+
+    test('V のラベルは、B を持つ命令 (SetVirtualAddress) より後でだけ使える', () => {
+        assert.deepStrictEqual(check(["VirtualGoto @a", "VirtualGoto 0x02000061", "SetVirtualAddress 0x02000061",
+            "VirtualGoto @a"]), [[0, 12, 14, "仮想アドレスのラベルを使う前に、SetVirtualAddress で基準を決めてください"]]);
     });
 });
 

@@ -2,7 +2,7 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 import * as vscode from 'vscode';
-import { parseLines, checkLabels, checkThumb, checkDeprecated, checkUnknownCommands, checkBlocks, debounceByKey, Severity } from './core';
+import { parseLines, checkLabels, checkThumb, checkDeprecated, checkUnknownCommands, checkBlocks, checkArgs, debounceByKey, Severity } from './core';
 import { documentLines } from './documentLines';
 import { CommandStore } from './commandStore';
 
@@ -48,8 +48,9 @@ export function registerDiagnostics(
         const infos = parseLines(lines);
         // ラベル (定義・参照・二重定義・名前の書き方) と #Thumb の GBA の CPU にない命令、
         // 説明に「（非推奨）」とある命令・文字 (設定で切り替える)
-        // commands.csv にない命令 (命令を読み込めているときだけ)
-        const problems = [...checkBlocks(infos), ...checkUnknownCommands(infos, store.names), ...checkLabels(infos), ...checkThumb(lines, infos)];
+        // commands.csv にない命令 (命令を読み込めているときだけ)、命令の引数 (commands.csv の args 列の型)
+        const problems = [...checkBlocks(infos), ...checkUnknownCommands(infos, store.names), ...checkArgs(infos, store.commands),
+            ...checkLabels(infos), ...checkThumb(lines, infos)];
         if (warnDeprecated(document)) {
             problems.push(...checkDeprecated(lines, infos, store.commands, store.tables));
         }
