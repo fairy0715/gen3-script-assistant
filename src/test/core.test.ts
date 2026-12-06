@@ -194,6 +194,7 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
         { name: "GotoStd", args: "1" }, { name: "CallAsm", args: "T" }, { name: "SetVirtualAddress", args: "B" },
         { name: "VirtualGoto", args: "V" }, { name: "Trainer", args: "122A(A)(A)(A)" },
         { name: "'Message", args: "{0F00}A{09}1" }, { name: "Pair", args: "1(12)" }, { name: "Broken", args: "1X" },
+        { name: "BadFixed", args: "{0G}1" },
     ].map(c => ({ detail: "", ...c }));
     const check = (doc: string[]) =>
         checkArgs(parseLines(doc), cmds).map(p => [p.line, p.start, p.end, p.message]);
@@ -221,12 +222,20 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
         assert.deepStrictEqual(assignArgTypes(items, 6), { types: ["1", "1", "2", "1"], error: "many" });
     });
 
-    test('正しく書けていれば何も出さない (複合命令・省略・コメント・全角の数字・# の命令・ない命令・読めない args)', () => {
+    test('正しく書けていれば何も出さない (複合命令・省略・コメント・全角の数字・# の命令・ない命令)', () => {
         assert.deepStrictEqual(check([
             "#Org @main", "Wait 60 // 1秒", "Wait 0xFFFF", "Goto @main", "Goto 0x08800000", "CallAsm @f",
             "Trainer 0 1 0 0x08000010", "Trainer 0 1 0 0x08000010 @main", "'Message @main 4", "Pair 1", "Pair 1 2 3",
-            "Wait ６０", "FooBar 1 2", "Broken", "SetVirtualAddress 0x02000061", "VirtualGoto @main",
+            "Wait ６０", "FooBar 1 2", "SetVirtualAddress 0x02000061", "VirtualGoto @main",
         ]), []);
+    });
+
+    test('args 列を読めない命令 (固定のバイト列の誤りも含む) は、使った行をエラーにする (コンパイラが止まるため)', () => {
+        assert.deepStrictEqual(check(["Broken", "  broken 1 2", "BadFixed 1"]), [
+            [0, 0, 6, "commands.csv の Broken の args 列 (1X) を読めないため、コンパイルできません"],
+            [1, 2, 8, "commands.csv の Broken の args 列 (1X) を読めないため、コンパイルできません"],
+            [2, 0, 8, "commands.csv の BadFixed の args 列 ({0G}1) を読めないため、コンパイルできません"],
+        ]);
     });
 
     test('引数の数が合わない: 足りないときは命令に、余るときは余った引数に出す', () => {
@@ -406,8 +415,10 @@ suite('parseCommandsCsv (A1: commands.csv を直接読む)', () => {
     });
 });
 
-suite('checkCommandsCsv (commands.csv の同じ名前・同じ opcode の行)', () => {
+suite('checkCommandsCsv (commands.csv の書き誤り)', () => {
     const check = (body: string) => checkCommandsCsv("name,opcode,args,detail,hover\r\n" + body);
+    /** 同じ opcode の警告だけ (解析できない args の行には、args の警告も出るため) */
+    const sameOpcode = (warnings: string[]) => warnings.filter(w => w.includes("opcode ("));
 
     // [先の行, 後の行] (name,opcode,args)。コンパイラの tests/test_api.py と同じ組み合わせ
     const sameArgs: [string, string][] = [
@@ -422,7 +433,8 @@ suite('checkCommandsCsv (commands.csv の同じ名前・同じ opcode の行)', 
     ];
     for (const [first, alias] of sameArgs) {
         test(`同じ opcode で args の意味が同じなら何も出さない: ${first} / ${alias}`, () => {
-            assert.deepStrictEqual(check(`${first},,\n${alias},,\n`), { errors: [], warnings: [] });
+            const result = check(`${first},,\n${alias},,\n`);
+            assert.deepStrictEqual([result.errors, sameOpcode(result.warnings)], [[], []]);
         });
     }
 
@@ -440,7 +452,8 @@ suite('checkCommandsCsv (commands.csv の同じ名前・同じ opcode の行)', 
     ];
     for (const [firstArgs, aliasArgs] of differentArgs) {
         test(`同じ opcode で args が違えば警告する: ${firstArgs || "(なし)"} / ${aliasArgs}`, () => {
-            assert.deepStrictEqual(check(`Cmd,74,${firstArgs},,\nAlias,74,${aliasArgs},,\n`), {
+            const result = check(`Cmd,74,${firstArgs},,\nAlias,74,${aliasArgs},,\n`);
+            assert.deepStrictEqual({ errors: result.errors, warnings: sameOpcode(result.warnings) }, {
                 errors: [],
                 warnings: [`commands.csv の 3 行目: Alias は 2 行目の Cmd と opcode (0x74) が同じで、` +
                     `args が違います (${aliasArgs} と ${firstArgs})。逆コンパイルでは Cmd を使います`],
@@ -498,7 +511,53 @@ suite('checkCommandsCsv (commands.csv の同じ名前・同じ opcode の行)', 
         assert.deepStrictEqual(result.warnings, []);
     });
 
-    test('compiler の commands.csv には重複がない (隣のフォルダにあるとき)', function () {
+    // コンパイラの tests/test_api.py と同じ組み合わせ
+    for (const args of ["1X", "1 2", "a", "(12", "(1X)", "{0F", "{0G}1", "{ABC}1", "{}1"]) {
+        test(`args 列を読めない行を警告する: ${args}`, () => {
+            assert.deepStrictEqual(check(`# コメント\nWait,28,2,,\nBad,F1,${args},,\n`), {
+                errors: [],
+                warnings: [`commands.csv の 4 行目: Bad の args 列 (${args}) を読めません。` +
+                    `この命令を使うとコンパイラはエラーで止まります`],
+            });
+        });
+    }
+
+    test('# の命令の args 列は調べない', () => {
+        assert.deepStrictEqual(check('"#Org",,XYZ,,\n'), { errors: [], warnings: [] });
+    });
+
+    for (const name of ["Foo ", " Foo", "Foo Bar", "Foo　Bar", "Foo\tBar"]) {
+        test(`命令名の空白を警告する: ${JSON.stringify(name)}`, () => {
+            assert.deepStrictEqual(check(`"${name}",F0,,,\n`), {
+                errors: [],
+                warnings: [`commands.csv の 2 行目: 命令名「${name}」に空白があります。スクリプトでは使えません`],
+            });
+        });
+    }
+
+    const extraColumns: [string, boolean][] = [
+        ["Hv,F4,1,説明,**Hv** a, b", true],           // , を " で囲み忘れた
+        ["Hv,F4,1,説明,\"**Hv** a, b\"", false],
+        ["Hv,F4,1,説明,**Hv**,,", false],             // 余った列が空なら警告しない
+        ["Hv,F4,1,説明,**Hv**,  ", false],
+        ["Hv,F4", false],                             // 列が足りないのはよい
+    ];
+    for (const [row, warned] of extraColumns) {
+        test(`見出しより多い列 (値があるもの) を警告する: ${row}`, () => {
+            assert.deepStrictEqual(check(row + "\n").warnings, warned
+                ? ["commands.csv の 2 行目: Hv は見出しより列が多く、余った値は使われません (, を含む値は \" で囲みます)"]
+                : []);
+        });
+    }
+
+    test('1行に複数の誤りがあれば、すべて出す。同じ opcode の警告とも並ぶ', () => {
+        const result = check("Wait,28,2,,\nW ait,28,1X,説明,a,b\n");
+        assert.ok(result.warnings.every(w => w.startsWith("commands.csv の 3 行目: ")), result.warnings.join("\n"));
+        const kinds = ["空白", "列が多く", "読めません", "opcode ("];
+        assert.deepStrictEqual(result.warnings.map(w => kinds.find(k => w.includes(k))), kinds);
+    });
+
+    test('compiler の commands.csv には重複も書き誤りもない (隣のフォルダにあるとき)', function () {
         const csvPath = path.join(__dirname, "..", "..", "..", "gen3-script-compiler", "data", "commands.csv");
         if (!fs.existsSync(csvPath)) {
             this.skip();

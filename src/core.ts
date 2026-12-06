@@ -51,7 +51,8 @@ export function parseCommandsCsv(text: string): CommandDef[] {
  * 空行とコメントを除いた最初の行を見出しとして読む。行がなければ null。
  * lineNumbers は rows のそれぞれのファイルでの行番号 (1 から)
  */
-function parseCsvWithHeader(text: string): { headers: string[]; rows: CommandDef[]; lineNumbers: number[] } | null {
+function parseCsvWithHeader(text: string):
+    { headers: string[]; rows: CommandDef[]; lineNumbers: number[]; hasExtra: boolean[] } | null {
     const lines: { text: string; number: number }[] = [];
     text.replace(/^﻿/, "").split(/\r?\n/).forEach((line, i) => {
         const trimmed = line.trim();
@@ -88,6 +89,7 @@ function parseCsvWithHeader(text: string): { headers: string[]; rows: CommandDef
     const headers = splitRow(lines[0].text).map(h => h.trim());
     const rows: CommandDef[] = [];
     const lineNumbers: number[] = [];
+    const hasExtra: boolean[] = [];
     for (const line of lines.slice(1)) {
         const values = splitRow(line.text);
         const row: Record<string, string> = {};
@@ -97,15 +99,17 @@ function parseCsvWithHeader(text: string): { headers: string[]; rows: CommandDef
         if (row.name) {
             rows.push(row as CommandDef);
             lineNumbers.push(line.number);
+            hasExtra.push(values.slice(headers.length).some(v => v.trim() !== ""));
         }
     }
-    return { headers, rows, lineNumbers };
+    return { headers, rows, lineNumbers, hasExtra };
 }
 
 /**
- * commands.csv の同じ名前・同じ opcode の行を調べる (コンパイラの CommandTable と同じ規則)。
+ * commands.csv の書き誤りを調べる (コンパイラの CommandTable と同じ規則)。
  * - errors:   同じ name の行 (大文字小文字は区別しない)。コンパイラはエラーで止まる
- * - warnings: 同じ opcode で args が違う行。逆コンパイルには先の行を使う
+ * - warnings: 名前の空白・見出しより多い列・読めない args 列 (エラーにはならないが書き誤りと思われるもの)と、
+ *             同じ opcode で args が違う行 (逆コンパイルには先の行を使う)
  */
 export function checkCommandsCsv(text: string): { errors: string[]; warnings: string[] } {
     const errors: string[] = [];
@@ -129,6 +133,19 @@ export function checkCommandsCsv(text: string): { errors: string[]; warnings: st
         }
         byName.set(key, i);
 
+        // エラーにはならないが、書き誤りと思われる行
+        if (/\s/.test(row.name)) {
+            warnings.push(`commands.csv の ${line} 行目: 命令名「${row.name}」に空白があります。スクリプトでは使えません`);
+        }
+        if (table.hasExtra[i]) {
+            warnings.push(`commands.csv の ${line} 行目: ${row.name} は見出しより列が多く、余った値は使われません ` +
+                `(, を含む値は " で囲みます)`);
+        }
+        if (!row.name.startsWith("#") && !isArgsSpecValid(row.args ?? "")) {
+            warnings.push(`commands.csv の ${line} 行目: ${row.name} の args 列 (${row.args}) を読めません。` +
+                `この命令を使うとコンパイラはエラーで止まります`);
+        }
+
         // # の命令と、opcode のない複合命令は逆コンパイルに使わない
         const opcodeText = (row.opcode ?? "").trim();
         if (row.name.startsWith("#") || !/^(0x)?[0-9a-f]+$/i.test(opcodeText)) {
@@ -151,6 +168,11 @@ export function checkCommandsCsv(text: string): { errors: string[]; warnings: st
         }
     });
     return { errors, warnings };
+}
+
+/** args 列を読めるか (固定のバイト列 {12AB} の16進も確かめる。コンパイラが使った行で止まる誤りがないか) */
+function isArgsSpecValid(spec: string): boolean {
+    return argsSpecKey(spec).startsWith("parsed:");
 }
 
 /**
@@ -799,7 +821,8 @@ function parseArgNumber(text: string): bigint | null | undefined {
  * - #RamScript での、ラベルの絶対アドレス (A・T)
  * - 仮想アドレスの基準 (B を持つ命令。SetVirtualAddress) より前の、仮想アドレス (V) のラベル
  * - 数値の書き方の誤りと、引数の大きさに収まらない値
- * 対象は # で始まらない命令だけ (#Org などはコンパイラが別に扱う)。args 列を読めない命令は調べない。
+ * - args 列を読めない命令 (commands.csv の誤り)
+ * 対象は # で始まらない命令だけ (#Org などはコンパイラが別に扱う)。
  * ラベル名の書き方と未定義のラベルは checkLabels が調べる
  */
 export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): Problem[] {
@@ -825,13 +848,18 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
             ramScript = true;
         }
         const def = defs.get(name);
-        const items = def && !name.startsWith("#") ? parseArgsSpec(def.args ?? "") : null;
-        if (!items) {
+        if (!def || name.startsWith("#")) {
             return;
         }
         const error = (token: Token, message: string, last: Token = token) => problems.push({
             line, start: token.start, end: last.start + last.text.length, severity: "error", message,
         });
+        // args 列を読めない命令 (固定のバイト列の誤りも含む) は、使った行でコンパイラが止まる
+        const items = isArgsSpecValid(def.args ?? "") ? parseArgsSpec(def.args ?? "") : null;
+        if (!items) {
+            error(first, `commands.csv の ${def.name} の args 列 (${def.args}) を読めないため、コンパイルできません`);
+            return;
+        }
 
         const assigned = assignArgTypes(items, args.length);
         if (assigned.error) {
