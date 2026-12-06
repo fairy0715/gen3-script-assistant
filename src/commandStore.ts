@@ -5,7 +5,8 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
 import {
-    parseCommandsCsv, parseCharTableCsv, checkCommandsCsv, formatCsvProblem, CommandDef, CharTables, EMPTY_TABLES,
+    parseCommandsCsv, parseCharTableCsv, checkCommandsCsv, checkCharTableCsv, formatCsvProblem,
+    CommandDef, CharTables, CsvProblem, EMPTY_TABLES,
 } from './core';
 
 /** commands.csv と同じフォルダにある文字表・点字表のファイル名 */
@@ -98,13 +99,10 @@ export class CommandStore implements vscode.Disposable {
         this.set(commands, tables);
 
         this.log.info(`commands.csv を読み込みました (${this.list.length} 件): ${csvPath}`);
-        // CSV の書き誤りは「問題」パネルと出力パネルに出す。同じ名前の行 (エラー) は通知もする
-        // (その命令を使うとコンパイラが止まる。拡張は先の行を使って動く)
+        // CSV の書き誤りは「問題」パネルと出力パネルに出す。エラー (見出しの行・同じ名前の行) は通知もする
+        // (見出しの行の誤りはコンパイラが止まる。同じ名前の行は、その命令を使うと止まる。拡張は先の行を使って動く)
         const problems = checkCommandsCsv(text);
-        const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
-        this.csvDiagnostics.set(vscode.Uri.file(csvPath), problems.map(p => new vscode.Diagnostic(
-            new vscode.Range(p.line - 1, 0, p.line - 1, lines[p.line - 1]?.length ?? 0), p.message,
-            p.severity === "error" ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning)));
+        this.setCsvDiagnostics(csvPath, text, problems);
         for (const p of problems) {
             if (p.severity === "error") {
                 this.log.error(formatCsvProblem(p));
@@ -133,9 +131,17 @@ export class CommandStore implements vscode.Disposable {
         this.csvDiagnostics.dispose();
     }
 
+    /** CSV の書き誤りを、そのファイルの行の診断として「問題」パネルに出す */
+    private setCsvDiagnostics(filePath: string, text: string, problems: CsvProblem[]) {
+        const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+        this.csvDiagnostics.set(vscode.Uri.file(filePath), problems.map(p => new vscode.Diagnostic(
+            new vscode.Range(p.line - 1, 0, p.line - 1, lines[p.line - 1]?.length ?? 0), p.message,
+            p.severity === "error" ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning)));
+    }
+
     /**
-     * folder の文字表・点字表を読む。読めない表・前の形式の表は空にして知らせる
-     * (補完とホバーに文字が出なくなるだけで、命令は使える)
+     * folder の文字表・点字表を読む。読めない表・前の形式の表・見出しの行が決まった形でない表は空にして知らせる
+     * (補完とホバーに文字が出なくなるだけで、命令は使える。見出しの行の誤りはコンパイラが止まるので、エラーとして知らせる)
      */
     private async loadTables(folder: string): Promise<CharTables> {
         const tables: Record<keyof CharTables, CommandDef[]> = { text: [], braille: [] };
@@ -143,8 +149,15 @@ export class CommandStore implements vscode.Disposable {
         for (const kind of Object.keys(TABLE_FILES) as (keyof CharTables)[]) {
             const tablePath = path.join(folder, TABLE_FILES[kind]);
             try {
-                const rows = parseCharTableCsv(await fs.promises.readFile(tablePath, "utf8"));
-                if (rows === null) {
+                const text = await fs.promises.readFile(tablePath, "utf8");
+                const headerProblem = checkCharTableCsv(text);
+                const rows = parseCharTableCsv(text);
+                if (headerProblem) {
+                    this.setCsvDiagnostics(tablePath, text, [headerProblem]);
+                    const message = formatCsvProblem(headerProblem, TABLE_FILES[kind]);
+                    this.log.error(message);
+                    void vscode.window.showErrorMessage(`Gen3 Script: ${message}`);
+                } else if (rows === null) {
                     problems.push(`${TABLE_FILES[kind]} が前の形式です (gen3-script-compiler を新しくしてください)`);
                     this.log.warn(`前の形式の表は読みません (見出しの行 name,opcode,detail,hover がない): ${tablePath}`);
                 } else {

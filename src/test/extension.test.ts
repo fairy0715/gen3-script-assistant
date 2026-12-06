@@ -295,6 +295,30 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         assert.deepStrictEqual(vscode.languages.getDiagnostics(csvUri), []);
     });
 
+    test('CSV の見出しの行が決まった形でなければ、見出しの行をエラーにする (commands.csv は命令がなくなる)', async () => {
+        const csvUri = vscode.Uri.file(csvPath);
+        const errorsOf = (uri: vscode.Uri) => vscode.languages.getDiagnostics(uri).map(d =>
+            `${d.range.start.line}:${vscode.DiagnosticSeverity[d.severity]}:${d.message.startsWith("見出しの行が決まった形ではありません")}`);
+        fs.writeFileSync(csvPath, csvOriginal.replace(/^(﻿?)name,/, "$1Name,"));
+        assert.deepStrictEqual(await waitFor(() => completionNames(sample), n => n.length === 0), []);
+        assert.deepStrictEqual(await waitFor(() => errorsOf(csvUri), d => d.length > 0), ["0:Error:true"]);
+        fs.writeFileSync(csvPath, csvOriginal);
+        assert.deepStrictEqual(await waitFor(() => completionNames(sample), n => n.length > 0), ALL_COMMANDS);
+        assert.deepStrictEqual(errorsOf(csvUri), []);
+
+        // 文字表は、前の形式として読まない
+        const tablePath = path.join(path.dirname(csvPath), "character_j.csv");
+        const tableUri = vscode.Uri.file(tablePath);
+        const tableOriginal = fs.readFileSync(tablePath, "utf8");
+        try {
+            fs.writeFileSync(tablePath, tableOriginal.replace(/^(﻿?)name,/, "$1Name,"));
+            assert.deepStrictEqual(await waitFor(() => errorsOf(tableUri), d => d.length > 0), ["0:Error:true"]);
+        } finally {
+            fs.writeFileSync(tablePath, tableOriginal);
+        }
+        assert.deepStrictEqual(await waitFor(() => errorsOf(tableUri), d => d.length === 0), []);
+    });
+
     test('読み込めないパスでは命令がなくなる。compiler.py を指定したときはそのフォルダを使う', async () => {
         await setCompilerPath("nothing");
         assert.deepStrictEqual(await waitFor(() => completionNames(sample), names => names.length === 0), []);

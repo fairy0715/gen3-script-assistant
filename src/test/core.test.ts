@@ -5,7 +5,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {
     parseLines, checkLabels, checkThumb, checkUnknownCommands, checkBlocks, findCommandSpans, parseCommandsCsv, debounceByKey, Problem,
-    completionPlace, completionCommands, CommandDef, parseCharTableCsv, tableEntryAt, CharTables, checkDeprecated,
+    completionPlace, completionCommands, CommandDef, parseCharTableCsv, checkCharTableCsv, tableEntryAt, CharTables,
+    checkDeprecated,
     checkArgs, parseArgsSpec, assignArgTypes, checkCommandsCsv, formatCsvProblem,
 } from '../core';
 
@@ -403,12 +404,45 @@ suite('parseCommandsCsv (A1: commands.csv を直接読む)', () => {
     });
 
     test('BOM 付きでもヘッダーを読める', () => {
-        const rows = parseCommandsCsv("\uFEFFname,detail\nEnd,終了\n");
+        const rows = parseCommandsCsv("\uFEFFname,opcode,args,detail\nEnd,02,,終了\n");
         assert.deepStrictEqual(rows.map(r => [r.name, r.detail]), [["End", "終了"]]);
     });
 
     test('空の引用符 "" は空文字', () => {
-        assert.strictEqual(parseCommandsCsv("name,detail,args\nEnd,\"\",\n")[0].detail, "");
+        assert.strictEqual(parseCommandsCsv("name,opcode,args,detail\nEnd,02,,\"\"\n")[0].detail, "");
+    });
+
+    test('detail・hover の列がなければ空とする', () => {
+        assert.deepStrictEqual(parseCommandsCsv("args,opcode,name\n2,28,Wait\n"),
+            [{ name: "Wait", opcode: "28", args: "2", detail: "", hover: "" }]);
+    });
+
+    // コンパイラの tests/test_api.py と同じ組み合わせ
+    const badHeaders: [string, number, string][] = [
+        ["Name,opcode,args,detail,hover\nWait,28,2,,\n", 1, "name"],
+        ["name, opcode, args, detail, hover\nWait,28,2,,\n", 1, "opcode・args"],
+        ["name,opcode,detail,hover\nWait,28,,\n", 1, "args"],
+        ["# コメント\nWait,28,2,,\nEnd,02,,,\n", 2, "name・opcode・args"],            // 見出しの行を消した
+        ["#name,opcode,args,detail,hover\nWait,28,2,,\n", 2, "name・opcode・args"],    // # を付けた
+        ["Wait,28,2,,\nname,opcode,args,detail,hover\n", 1, "name・opcode・args"],    // 並べ替えた
+        ["命令一覧\nname,opcode,args,detail,hover\n", 1, "name・opcode・args"],         // 題名の行を足した
+    ];
+    for (const [text, line, missing] of badHeaders) {
+        test(`見出しの行が決まった形でなければ、見出しの行のエラーだけを出し、命令はなし: ${JSON.stringify(text)}`, () => {
+            assert.deepStrictEqual(parseCommandsCsv(text), []);
+            assert.deepStrictEqual(checkCommandsCsv(text), [{
+                line, severity: "error",
+                message: `見出しの行が決まった形ではありません (${missing} 列がありません)。` +
+                    `name,opcode,args,detail,hover に戻してください`,
+            }]);
+        });
+    }
+
+    test('見出しの行がなければ 1 行目のエラー', () => {
+        assert.deepStrictEqual(checkCommandsCsv("# コメントだけ\n\n"), [{
+            line: 1, severity: "error",
+            message: "見出しの行がありません。最初の行に name,opcode,args,detail,hover を書いてください",
+        }]);
     });
 
     test('compiler の commands.csv をすべて読める (隣のフォルダにあるとき)', function () {
@@ -431,8 +465,8 @@ suite('checkCommandsCsv (commands.csv の書き誤り)', () => {
     const split = (text: string) => {
         const problems = checkCommandsCsv(text);
         return {
-            errors: problems.filter(p => p.severity === "error").map(formatCsvProblem),
-            warnings: problems.filter(p => p.severity === "warning").map(formatCsvProblem),
+            errors: problems.filter(p => p.severity === "error").map(p => formatCsvProblem(p)),
+            warnings: problems.filter(p => p.severity === "warning").map(p => formatCsvProblem(p)),
         };
     };
     const check = (body: string) => split("name,opcode,args,detail,hover\r\n" + body);
@@ -610,9 +644,44 @@ suite('parseCharTableCsv / tableEntryAt (文字表・点字表)', () => {
         assert.strictEqual(rows[1].detail, "プレイヤー名");
     });
 
-    test('前の形式 (16進,文字) は null。空の表は空の一覧', () => {
-        assert.strictEqual(parseCharTableCsv("#code,character\n01,あ\nFD 01,[Player]\n"), null);
-        assert.deepStrictEqual(parseCharTableCsv("#コメントだけ\n"), []);
+    test('前の形式 (16進,文字) は null で、見出しの誤りにはしない', () => {
+        for (const text of ["#code,character\n01,あ\nFD 01,[Player]\n", "FD 01,[Player]\n"]) {
+            assert.strictEqual(parseCharTableCsv(text), null);
+            assert.strictEqual(checkCharTableCsv(text), null);
+        }
+    });
+
+    test('detail・hover の列がなければ空とする。正しい見出しは誤りにしない', () => {
+        const text = "name,opcode\nあ,01\n";
+        assert.deepStrictEqual(parseCharTableCsv(text), [{ name: "あ", opcode: "01", detail: "", hover: "" }]);
+        assert.strictEqual(checkCharTableCsv(text), null);
+        assert.strictEqual(checkCharTableCsv(" name , opcode \nあ,01\n"), null);   // コンパイラと同じく空白は除く
+    });
+
+    // コンパイラの tests/test_api.py と同じ組み合わせ
+    const badTableHeaders: [string, string][] = [
+        ["name,detail,hover", "opcode"],
+        ["Name,opcode,detail,hover", "name"],        // 前の形式として読まない
+        ["文字表,,,", "name・opcode"],                // 上に題名の行を足した
+        ["あ,01,,", "name・opcode"],                  // 見出しの行を消した
+    ];
+    for (const [header, missing] of badTableHeaders) {
+        test(`見出しの行が決まった形でなければエラーで、表は null: ${header}`, () => {
+            const text = `# コメント\n\n${header}\nい,02,,\n`;
+            assert.strictEqual(parseCharTableCsv(text), null);
+            const problem = checkCharTableCsv(text)!;
+            assert.deepStrictEqual(problem, {
+                line: 3, severity: "error",
+                message: `見出しの行が決まった形ではありません (${missing} 列がありません)。name,opcode,detail,hover に戻してください`,
+            });
+            assert.ok(formatCsvProblem(problem, "character_j.csv").startsWith("character_j.csv の 3 行目: "));
+        });
+    }
+
+    test('見出しの行がない表はエラー', () => {
+        assert.strictEqual(parseCharTableCsv("#コメントだけ\n"), null);
+        assert.strictEqual(checkCharTableCsv("#コメントだけ\n")!.message,
+            "見出しの行がありません。最初の行に name,opcode,detail,hover を書いてください");
     });
 
     test('カーソルの位置にある、hover のある文字を返す (重なるときは長いほう)', () => {

@@ -37,22 +37,37 @@ export function debounceByKey<T>(fn: (value: T) => void, delay: number, keyOf: (
 /** commands.csv の1行 (name, detail, hover, opcode, args など。列名はヘッダーの行に従う) */
 export type CommandDef = Record<string, string> & { name: string };
 
+/** 決まった形の見出しの行 (利用者は編集しない。コンパイラと同じ) */
+const COMMANDS_HEADER = "name,opcode,args,detail,hover";
+const TABLE_HEADER = "name,opcode,detail,hover";
+/** 見出しの行にないといけない列 (detail・hover はなくてもよい) */
+const COMMANDS_COLUMNS = ["name", "opcode", "args"];
+const TABLE_COLUMNS = ["name", "opcode"];
+
 /**
  * commands.csv の中身を読む。
  * - 先頭の BOM は無視する (メモ帳などで保存した UTF-8)
  * - 空行と # で始まる行 (コメント) は飛ばす。命令名が # で始まる行は "#Static" のように引用符で囲む
  * - "..." の中の , と "" (引用符そのもの) に対応する
+ * - 見出しの行が決まった形でなければ (name・opcode・args の列がない) 命令はなし (コンパイラも止まる)。
+ *   detail・hover の列がなければ空とする
  */
 export function parseCommandsCsv(text: string): CommandDef[] {
-    return parseCsvWithHeader(text)?.rows ?? [];
+    const table = parseCsvWithHeader(text, false);
+    if (table === null || checkHeader(table, COMMANDS_COLUMNS, COMMANDS_HEADER)) {
+        return [];
+    }
+    return table.rows.map(row => ({ detail: "", hover: "", ...row }));
 }
 
 /**
  * 空行とコメントを除いた最初の行を見出しとして読む。行がなければ null。
- * lineNumbers は rows のそれぞれのファイルでの行番号 (1 から)
+ * headerLine は見出しの行、lineNumbers は rows のそれぞれのファイルでの行番号 (1 から)。
+ * trimHeaders: 見出しの列名の前後の空白を除く (コンパイラは文字表・点字表だけ除く)
  */
-function parseCsvWithHeader(text: string):
-    { headers: string[]; rows: CommandDef[]; lineNumbers: number[]; hasExtra: boolean[] } | null {
+function parseCsvWithHeader(text: string, trimHeaders: boolean): {
+    headers: string[]; headerLine: number; rows: CommandDef[]; lineNumbers: number[]; hasExtra: boolean[];
+} | null {
     const lines: { text: string; number: number }[] = [];
     text.replace(/^﻿/, "").split(/\r?\n/).forEach((line, i) => {
         const trimmed = line.trim();
@@ -86,7 +101,7 @@ function parseCsvWithHeader(text: string):
         return values;
     };
 
-    const headers = splitRow(lines[0].text).map(h => h.trim());
+    const headers = splitRow(lines[0].text).map(h => trimHeaders ? h.trim() : h);
     const rows: CommandDef[] = [];
     const lineNumbers: number[] = [];
     const hasExtra: boolean[] = [];
@@ -102,33 +117,54 @@ function parseCsvWithHeader(text: string):
             hasExtra.push(values.slice(headers.length).some(v => v.trim() !== ""));
         }
     }
-    return { headers, rows, lineNumbers, hasExtra };
+    return { headers, headerLine: lines[0].number, rows, lineNumbers, hasExtra };
 }
 
-/** commands.csv の書き誤り。line はファイルの行番号 (1 から) */
+/** commands.csv・文字表・点字表の書き誤り。line はファイルの行番号 (1 から) */
 export interface CsvProblem {
     line: number;
     severity: "error" | "warning";
     message: string;
 }
 
-/** 出力パネルと通知に出す形 (行番号を付ける) */
-export function formatCsvProblem(problem: CsvProblem): string {
-    return `commands.csv の ${problem.line} 行目: ${problem.message}`;
+/** 出力パネルと通知に出す形 (ファイル名と行番号を付ける) */
+export function formatCsvProblem(problem: CsvProblem, fileName = "commands.csv"): string {
+    return `${fileName} の ${problem.line} 行目: ${problem.message}`;
+}
+
+/**
+ * 見出しの行が決まった形か調べる (コンパイラと同じ規則)。columns の列がなければエラー。
+ * 見出しの行を消した・# を付けた・並べ替えた・上に題名の行を足した、などの事故を知らせる
+ */
+function checkHeader(table: { headers: string[]; headerLine: number } | null,
+    columns: string[], expected: string): CsvProblem | null {
+    if (table === null) {
+        return { line: 1, severity: "error", message: `見出しの行がありません。最初の行に ${expected} を書いてください` };
+    }
+    const missing = columns.filter(c => !table.headers.includes(c));
+    if (missing.length === 0) {
+        return null;
+    }
+    return {
+        line: table.headerLine, severity: "error",
+        message: `見出しの行が決まった形ではありません (${missing.join("・")} 列がありません)。${expected} に戻してください`,
+    };
 }
 
 /**
  * commands.csv の書き誤りを調べる (コンパイラの CommandTable と同じ規則)。
- * - error:   同じ name の行 (大文字小文字は区別しない)。その命令を使うとコンパイラはエラーで止まる
+ * - error:   見出しの行が決まった形でない (コンパイラは止まる。ほかは調べない)
+ *            同じ name の行 (大文字小文字は区別しない)。その命令を使うとコンパイラはエラーで止まる
  * - warning: 名前の空白・見出しより多い列・読めない args 列 (書き誤りと思われるもの)と、
  *            同じ opcode で args が違う行 (逆コンパイルには先の行を使う)
  */
 export function checkCommandsCsv(text: string): CsvProblem[] {
-    const problems: CsvProblem[] = [];
-    const table = parseCsvWithHeader(text);
-    if (table === null) {
-        return problems;
+    const table = parseCsvWithHeader(text, false);
+    const headerProblem = checkHeader(table, COMMANDS_COLUMNS, COMMANDS_HEADER);
+    if (table === null || headerProblem) {
+        return headerProblem ? [headerProblem] : [];
     }
+    const problems: CsvProblem[] = [];
     const byName = new Map<string, number>();     // 命令名 (小文字) → rows の添字
     const byOpcode = new Map<number, number>();   // opcode → rows の添字
     table.rows.forEach((row, i) => {
@@ -249,14 +285,28 @@ export const EMPTY_TABLES: CharTables = { text: [], braille: [] };
 
 /**
  * 文字表・点字表の中身を読む。形式は commands.csv と同じく見出しの行のある name,opcode,detail,hover (列の順は問わない)。
- * 見出しに name がない表 (コンパイラの前の形式「16進,文字」) は null
+ * detail・hover の列がなければ空とする。
+ * コンパイラの前の形式「16進,文字」の表と、見出しの行が決まった形でない表 (checkCharTableCsv がエラーを返す) は null
  */
 export function parseCharTableCsv(text: string): CommandDef[] | null {
-    const table = parseCsvWithHeader(text);
-    if (table === null) {
-        return [];
+    const table = parseCsvWithHeader(text, true);
+    if (table === null || checkHeader(table, TABLE_COLUMNS, TABLE_HEADER)) {
+        return null;
     }
-    return table.headers.includes("name") ? table.rows : null;
+    return table.rows.map(row => ({ detail: "", hover: "", ...row }));
+}
+
+/**
+ * 文字表・点字表の見出しの行の誤り (コンパイラと同じ規則)。なければ null。
+ * 前の形式「16進,文字」(1行目の最初の値が 00 や FD 01 のような16進のバイト列) は誤りにしない
+ */
+export function checkCharTableCsv(text: string): CsvProblem | null {
+    const table = parseCsvWithHeader(text, true);
+    if (table !== null && table.headers.length >= 2 && !table.headers.includes("name") &&
+        /^[0-9A-Fa-f]{2}( [0-9A-Fa-f]{2})*$/.test(table.headers[0])) {
+        return null;
+    }
+    return checkHeader(table, TABLE_COLUMNS, TABLE_HEADER);
 }
 
 /** 説明 (detail) にこの印がある命令・文字は非推奨 */
