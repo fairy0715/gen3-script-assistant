@@ -1,12 +1,12 @@
-name,detail,hover,opcode,args
+name,opcode,args,detail,hover
 #結合テスト用の命令の一覧
 
-"#Static",先頭アドレス指定,"**#Static** [アドレス]",,
-"#RamScript",ラムスクリプトの先頭指定,"**#RamScript**",,
-"#Org",オフセット指定,"**#Org** @[ラベル名]",,
-"#Raw",バイナリ配置,"**#Raw** [バイナリ列]",,
-"#Text",テキスト開始,"**#Text**",,
-"#EndText",テキスト終了,"**#EndText**",,
-Wait,ウェイト,"**Wait** [フレーム数]\\n指定したフレーム数だけ待つ",28,2
-End,終了,"**End**",02,
-Goto,ジャンプ,"**Goto** @[ラベル名]",05,4
+"#Static",,,先頭アドレス指定,"**#Static** [アドレス]"
+"#RamScript",,,ラムスクリプトの先頭指定,"**#RamScript**"
+"#Org",,,オフセット指定,"**#Org** @[ラベル名]"
+"#Raw",,,バイナリ配置,"**#Raw** [バイナリ列]"
+"#Text",,,テキスト開始,"**#Text**"
+"#EndText",,,テキスト終了,"**#EndText**"
+Wait,28,2,ウェイト,"**Wait** [フレーム数]\\n指定したフレーム数だけ待つ"
+End,02,,終了,"**End**"
+Goto,05,4,ジャンプ,"**Goto** @[ラベル名]"

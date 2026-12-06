@@ -103,7 +103,7 @@ export type CharTables = Record<"text" | "braille", readonly CommandDef[]>;
 export const EMPTY_TABLES: CharTables = { text: [], braille: [] };
 
 /**
- * 文字表・点字表の中身を読む。形式は commands.csv と同じく見出しの行のある name,detail,hover,opcode。
+ * 文字表・点字表の中身を読む。形式は commands.csv と同じく見出しの行のある name,opcode,detail,hover (列の順は問わない)。
  * 見出しに name がない表 (コンパイラの前の形式「16進,文字」) は null
  */
 export function parseCharTableCsv(text: string): CommandDef[] | null {

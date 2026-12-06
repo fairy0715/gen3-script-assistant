@@ -331,7 +331,7 @@ suite('parseCommandsCsv (A1: commands.csv を直接読む)', () => {
 });
 
 suite('parseCharTableCsv / tableEntryAt (文字表・点字表)', () => {
-    test('name,detail,hover,opcode の形式を読む。列は見出しの名前で探す。文字のスペースは残す', () => {
+    test('name,opcode,detail,hover の形式を読む。列は見出しの名前で探す。文字のスペースは残す', () => {
         const rows = parseCharTableCsv([
             "﻿opcode,name,detail,hover",
             "#コメント",

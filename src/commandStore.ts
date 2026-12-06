@@ -120,7 +120,7 @@ export class CommandStore implements vscode.Disposable {
                 const rows = parseCharTableCsv(await fs.promises.readFile(tablePath, "utf8"));
                 if (rows === null) {
                     problems.push(`${TABLE_FILES[kind]} が前の形式です (gen3-script-compiler を新しくしてください)`);
-                    this.log.warn(`前の形式の表は読みません (見出しの行 name,detail,hover,opcode がない): ${tablePath}`);
+                    this.log.warn(`前の形式の表は読みません (見出しの行 name,opcode,detail,hover がない): ${tablePath}`);
                 } else {
                     tables[kind] = rows;
                     this.log.info(`${TABLE_FILES[kind]} を読み込みました (${rows.length} 件): ${tablePath}`);
