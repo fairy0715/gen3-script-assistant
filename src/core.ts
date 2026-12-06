@@ -105,9 +105,6 @@ function parseCsvWithHeader(text: string):
     return { headers, rows, lineNumbers, hasExtra };
 }
 
-/** commands.csv の opcode 列に書くと、opcode を出力せず引数だけを出力する命令になる (Pointer など) */
-const NO_OPCODE = "-";
-
 /** commands.csv の書き誤り。line はファイルの行番号 (1 から) */
 export interface CsvProblem {
     line: number;
@@ -123,7 +120,7 @@ export function formatCsvProblem(problem: CsvProblem): string {
 /**
  * commands.csv の書き誤りを調べる (コンパイラの CommandTable と同じ規則)。
  * - error:   同じ name の行 (大文字小文字は区別しない)。その命令を使うとコンパイラはエラーで止まる
- * - warning: 名前の空白・見出しより多い列・読めない args 列・opcode の書き忘れ (書き誤りと思われるもの)と、
+ * - warning: 名前の空白・見出しより多い列・読めない args 列 (書き誤りと思われるもの)と、
  *            同じ opcode で args が違う行 (逆コンパイルには先の行を使う)
  */
 export function checkCommandsCsv(text: string): CsvProblem[] {
@@ -147,10 +144,6 @@ export function checkCommandsCsv(text: string): CsvProblem[] {
         }
         if (!row.name.startsWith("#") && !isArgsSpecValid(row.args ?? "")) {
             warn(`${row.name} の args 列 (${row.args}) を読めません。この命令を使うとコンパイラはエラーで止まります`);
-        } else if (!row.name.startsWith("#") && (row.opcode ?? "").trim() === "" && !(row.args ?? "").startsWith("{")) {
-            // opcode の書き忘れ (複合命令は args を固定のバイト列で始める。引数だけを出力する命令は -)
-            warn(`${row.name} は opcode が空で、args が固定のバイト列 {..} で始まりません。` +
-                `opcode を書くか、引数だけを出力する命令なら opcode 列に ${NO_OPCODE} と書きます`);
         }
 
         // 同じ名前の行は、どちらを使うか決められない (コンパイラは後の行を登録しない)
