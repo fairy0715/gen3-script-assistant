@@ -723,6 +723,14 @@ suite('completionPlace / completionCommands (2-7: ブロック内の補完)', ()
         assert.deepStrictEqual(names(9, 4), ["#EndThumb"]);
     });
 
+    test('同じ名前の命令は先の行だけを出す (大文字と小文字は区別しない。ブロックを閉じる命令も)', () => {
+        const dup = [...commands, cmd("WAIT", "重複"), cmd("#endtext", "重複"), cmd("Wait", "重複")];
+        const items = (line: number, character = 0) =>
+            completionCommands(dup, completionPlace(doc, line, character), tables).map(c => `${c.name}:${c.detail}`);
+        assert.deepStrictEqual(items(0, 3), ["#Text:", "#EndText:", "#EndBraille:", "#EndThumb:", "Wait:ウェイト"]);
+        assert.deepStrictEqual(items(2, 0), ["#EndText:", "[Player]:プレイヤー名", "\\n:改行"]);
+    });
+
     test('終了の命令は大文字と小文字を区別しない', () => {
         assert.deepStrictEqual(
             completionCommands([cmd("#ENDTEXT"), cmd("Wait")], completionPlace(["#Text", ""], 1, 0)).map(c => c.name),

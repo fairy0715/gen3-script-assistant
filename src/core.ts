@@ -482,10 +482,20 @@ export function completionCommands(
     if (place === "none") {
         return [];
     }
+    // 同じ名前 (大文字小文字は区別しない) の命令は先の行だけ (commands.csv の重複は checkCommandsCsv が知らせる)
+    const seen = new Set<string>();
+    const unique = commands.filter(cmd => {
+        const key = cmd.name.toLowerCase();
+        if (seen.has(key)) {
+            return false;
+        }
+        seen.add(key);
+        return true;
+    });
     if (place === "code") {
-        return [...commands];
+        return unique;
     }
-    const end = commands.filter(cmd => cmd.name.toLowerCase() === BLOCK_ENDS[place]);
+    const end = unique.filter(cmd => cmd.name.toLowerCase() === BLOCK_ENDS[place]);
     if (place === "thumb") {
         return end;
     }
