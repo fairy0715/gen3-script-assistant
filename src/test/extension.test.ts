@@ -272,6 +272,21 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
             await waitFor(() => completionNames(sample), names => !names.includes("Foo")), ALL_COMMANDS);
     });
 
+    test('commands.csv に同じ名前の行があっても、先の行で診断・ホバーを続ける', async () => {
+        // 後の WAIT (引数 1 バイト) ではなく、先の Wait (2 バイト) で調べる
+        fs.appendFileSync(csvPath, "WAIT,28,1,重複,\"**WAIT** 重複\"\r\n");
+        await waitFor(() => completionNames(sample), names => names.includes("WAIT"));
+        const editor = await openUntitled("#RamScript\nWait 300\nWait 70000\nEnd");
+        assert.deepStrictEqual(await waitFor(() => diagnosticsOf(editor.document), d => d.length > 0), ["2:Error"]);
+        const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
+            "vscode.executeHoverProvider", editor.document.uri, new vscode.Position(1, 1));
+        const hoverText = hovers.flatMap(h => h.contents.map(c => typeof c === "string" ? c : c.value)).join("\n");
+        assert.ok(hoverText.includes("フレーム数") && !hoverText.includes("重複"), hoverText);
+        await closeEditor();
+        fs.writeFileSync(csvPath, csvOriginal);
+        await waitFor(() => completionNames(sample), names => !names.includes("WAIT"));
+    });
+
     test('読み込めないパスでは命令がなくなる。compiler.py を指定したときはそのフォルダを使う', async () => {
         await setCompilerPath("nothing");
         assert.deepStrictEqual(await waitFor(() => completionNames(sample), names => names.length === 0), []);

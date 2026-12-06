@@ -47,11 +47,17 @@ export function parseCommandsCsv(text: string): CommandDef[] {
     return parseCsvWithHeader(text)?.rows ?? [];
 }
 
-/** 空行とコメントを除いた最初の行を見出しとして読む。行がなければ null */
-function parseCsvWithHeader(text: string): { headers: string[]; rows: CommandDef[] } | null {
-    const lines = text.replace(/^﻿/, "").split(/\r?\n/).filter(line => {
+/**
+ * 空行とコメントを除いた最初の行を見出しとして読む。行がなければ null。
+ * lineNumbers は rows のそれぞれのファイルでの行番号 (1 から)
+ */
+function parseCsvWithHeader(text: string): { headers: string[]; rows: CommandDef[]; lineNumbers: number[] } | null {
+    const lines: { text: string; number: number }[] = [];
+    text.replace(/^﻿/, "").split(/\r?\n/).forEach((line, i) => {
         const trimmed = line.trim();
-        return trimmed !== "" && !trimmed.startsWith("#");
+        if (trimmed !== "" && !trimmed.startsWith("#")) {
+            lines.push({ text: line, number: i + 1 });
+        }
     });
     if (lines.length === 0) {
         return null;
@@ -79,18 +85,121 @@ function parseCsvWithHeader(text: string): { headers: string[]; rows: CommandDef
         return values;
     };
 
-    const headers = splitRow(lines[0]).map(h => h.trim());
-    const rows = lines.slice(1)
-        .map(line => {
-            const values = splitRow(line);
-            const row: Record<string, string> = {};
-            headers.forEach((h, i) => {
-                row[h] = values[i] ?? "";
-            });
-            return row as CommandDef;
-        })
-        .filter(row => row.name);
-    return { headers, rows };
+    const headers = splitRow(lines[0].text).map(h => h.trim());
+    const rows: CommandDef[] = [];
+    const lineNumbers: number[] = [];
+    for (const line of lines.slice(1)) {
+        const values = splitRow(line.text);
+        const row: Record<string, string> = {};
+        headers.forEach((h, i) => {
+            row[h] = values[i] ?? "";
+        });
+        if (row.name) {
+            rows.push(row as CommandDef);
+            lineNumbers.push(line.number);
+        }
+    }
+    return { headers, rows, lineNumbers };
+}
+
+/**
+ * commands.csv の同じ名前・同じ opcode の行を調べる (コンパイラの CommandTable と同じ規則)。
+ * - errors:   同じ name の行 (大文字小文字は区別しない)。コンパイラはエラーで止まる
+ * - warnings: 同じ opcode で args が違う行。逆コンパイルには先の行を使う
+ */
+export function checkCommandsCsv(text: string): { errors: string[]; warnings: string[] } {
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    const table = parseCsvWithHeader(text);
+    if (table === null) {
+        return { errors, warnings };
+    }
+    const byName = new Map<string, number>();     // 命令名 (小文字) → rows の添字
+    const byOpcode = new Map<number, number>();   // opcode → rows の添字
+    table.rows.forEach((row, i) => {
+        const line = table.lineNumbers[i];
+        const key = row.name.toLowerCase();
+        const sameName = byName.get(key);
+        if (sameName !== undefined) {
+            const first = table.rows[sameName];
+            const note = first.name !== row.name ? " (大文字と小文字は区別しません)" : "";
+            errors.push(`commands.csv の ${line} 行目: 命令名 ${row.name} は ` +
+                `${table.lineNumbers[sameName]} 行目の ${first.name} と同じです${note}`);
+            return;
+        }
+        byName.set(key, i);
+
+        // # の命令と、opcode のない複合命令は逆コンパイルに使わない
+        const opcodeText = (row.opcode ?? "").trim();
+        if (row.name.startsWith("#") || !/^(0x)?[0-9a-f]+$/i.test(opcodeText)) {
+            return;
+        }
+        const opcode = parseInt(opcodeText.replace(/^0x/i, ""), 16);
+        const sameOpcode = byOpcode.get(opcode);
+        if (sameOpcode === undefined) {
+            byOpcode.set(opcode, i);
+            return;
+        }
+        const first = table.rows[sameOpcode];
+        const args = row.args ?? "";
+        const firstArgs = first.args ?? "";
+        if (argsSpecKey(args) !== argsSpecKey(firstArgs)) {
+            const hex = opcode.toString(16).toUpperCase().padStart(2, "0");
+            warnings.push(`commands.csv の ${line} 行目: ${row.name} は ` +
+                `${table.lineNumbers[sameOpcode]} 行目の ${first.name} と opcode (0x${hex}) が同じで、` +
+                `args が違います (${args} と ${firstArgs})。逆コンパイルでは ${first.name} を使います`);
+        }
+    });
+    return { errors, warnings };
+}
+
+/**
+ * args 列を比べるための値 (コンパイラの args_spec_key と同じ規則)。書き方が違っても意味が同じなら同じ値になる
+ * ({0f}{01} と {0F01} など)。解析できない仕様は、前後の空白を除いた文字列で比べる
+ */
+function argsSpecKey(spec: string): string {
+    const raw = "raw:" + spec.trim();
+    const parts: string[] = [];
+    let fixed = "";     // 続けて書いた固定のバイト列 (16進の大文字)
+    const flush = () => {
+        if (fixed) {
+            parts.push(`{${fixed}}`);
+            fixed = "";
+        }
+    };
+    let i = 0;
+    while (i < spec.length) {
+        const ch = spec[i];
+        if (ch === "(" || ch === "{") {
+            const close = spec.indexOf(ch === "(" ? ")" : "}", i);
+            if (close === -1) {
+                return raw;
+            }
+            const inner = spec.slice(i + 1, close);
+            if (ch === "{") {
+                const digits = inner.replace(/\s+/g, "");
+                if (!/^([0-9a-f]{2})+$/i.test(digits)) {
+                    return raw;
+                }
+                fixed += digits.toUpperCase();
+            } else {
+                if (![...inner].every(t => ARG_TYPES.includes(t))) {
+                    return raw;
+                }
+                flush();
+                parts.push(`(${inner})`);
+            }
+            i = close + 1;
+        } else if (ARG_TYPES.includes(ch)) {
+            flush();
+            parts.push(ch);
+            i++;
+        } else {
+            return raw;
+        }
+    }
+    flush();
+    return "parsed:" + parts.join(" ");
 }
 
 // ===============================
@@ -694,7 +803,14 @@ function parseArgNumber(text: string): bigint | null | undefined {
  * ラベル名の書き方と未定義のラベルは checkLabels が調べる
  */
 export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): Problem[] {
-    const defs = new Map(commands.map(cmd => [cmd.name.toLowerCase(), cmd]));
+    // 同じ名前の行があれば先の行を使う (commands.csv の重複は checkCommandsCsv が知らせる)
+    const defs = new Map<string, CommandDef>();
+    for (const cmd of commands) {
+        const key = cmd.name.toLowerCase();
+        if (!defs.has(key)) {
+            defs.set(key, cmd);
+        }
+    }
     const problems: Problem[] = [];
     let ramScript = false;
     let hasVirtualBase = false;

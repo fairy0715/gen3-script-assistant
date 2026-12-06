@@ -4,7 +4,7 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
-import { parseCommandsCsv, parseCharTableCsv, CommandDef, CharTables, EMPTY_TABLES } from './core';
+import { parseCommandsCsv, parseCharTableCsv, checkCommandsCsv, CommandDef, CharTables, EMPTY_TABLES } from './core';
 
 /** commands.csv と同じフォルダにある文字表・点字表のファイル名 */
 const TABLE_FILES: Record<keyof CharTables, string> = {
@@ -77,9 +77,9 @@ export class CommandStore implements vscode.Disposable {
             return;
         }
 
-        let commands: CommandDef[];
+        let text: string;
         try {
-            commands = parseCommandsCsv(await fs.promises.readFile(csvPath, "utf8"));
+            text = await fs.promises.readFile(csvPath, "utf8");
         } catch (e) {
             this.set([], EMPTY_TABLES);
             this.log.error(`commands.csv を読み込めません: ${csvPath}: ${e}`);
@@ -88,10 +88,20 @@ export class CommandStore implements vscode.Disposable {
                 openSettings).then(offerSettings);
             return;
         }
+        const commands = parseCommandsCsv(text);
         const tables = await this.loadTables(path.dirname(csvPath));
         this.set(commands, tables);
 
         this.log.info(`commands.csv を読み込みました (${this.list.length} 件): ${csvPath}`);
+        // 同じ名前の行はコンパイラが止まるので知らせる (拡張は先の行を使って動く)。同じ opcode の行の警告は記録だけ
+        const problems = checkCommandsCsv(text);
+        problems.errors.forEach(message => this.log.error(message));
+        problems.warnings.forEach(message => this.log.warn(message));
+        if (problems.errors.length > 0) {
+            const more = problems.errors.length > 1 ? ` (ほか ${problems.errors.length - 1} 件)` : "";
+            void vscode.window.showErrorMessage(
+                `Gen3 Script: ${problems.errors[0]}${more}。コンパイラはエラーで止まります`);
+        }
         if (showMessage) {
             void vscode.window.showInformationMessage(`commands.csv を読み込みました (${this.list.length} 件)`);
         }

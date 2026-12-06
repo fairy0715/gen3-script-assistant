@@ -6,7 +6,7 @@ import * as path from 'path';
 import {
     parseLines, checkLabels, checkThumb, checkUnknownCommands, checkBlocks, findCommandSpans, parseCommandsCsv, debounceByKey, Problem,
     completionPlace, completionCommands, CommandDef, parseCharTableCsv, tableEntryAt, CharTables, checkDeprecated,
-    checkArgs, parseArgsSpec, assignArgTypes,
+    checkArgs, parseArgsSpec, assignArgTypes, checkCommandsCsv,
 } from '../core';
 
 const COMMANDS = new Set(["#org", "#static", "#text", "#endtext", "#braille", "#endbraille",
@@ -207,6 +207,12 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
         assert.strictEqual(parseArgsSpec("(12"), null);
     });
 
+    test('同じ名前の命令が複数あれば先の行で調べる (大文字と小文字は区別しない)', () => {
+        const dup = [{ name: "Wait", args: "2" }, { name: "WAIT", args: "1" }].map(c => ({ detail: "", ...c }));
+        assert.deepStrictEqual(checkArgs(parseLines(["#RamScript", "wait 300"]), dup), []);
+        assert.strictEqual(checkArgs(parseLines(["#RamScript", "wait 70000"]), dup).length, 1);
+    });
+
     test('省略できるまとまりは、残りの引数が足りるときだけ前から使う (コンパイラと同じ)', () => {
         const items = parseArgsSpec("1(12)(1)")!;
         assert.deepStrictEqual(assignArgTypes(items, 2), { types: ["1", "1"], error: null });
@@ -397,6 +403,107 @@ suite('parseCommandsCsv (A1: commands.csv を直接読む)', () => {
             assert.ok(names.includes(name), name);
         }
         assert.ok(rows.every(r => r.hover !== undefined && r.detail !== undefined));
+    });
+});
+
+suite('checkCommandsCsv (commands.csv の同じ名前・同じ opcode の行)', () => {
+    const check = (body: string) => checkCommandsCsv("name,opcode,args,detail,hover\r\n" + body);
+
+    // [先の行, 後の行] (name,opcode,args)。コンパイラの tests/test_api.py と同じ組み合わせ
+    const sameArgs: [string, string][] = [
+        ["Wait,28,2", "Delay,28,2"],                  // 同じ書き方
+        ["Wait,28,2", "Delay,0x28,2"],                // opcode の書き方だけが違う
+        ["Msg,0F,{00}A", "Msg2,0f,{00}A"],
+        ["Cmd,30,{0f}1", "Cmd2,30,{0F}1"],            // 固定バイトの大文字小文字
+        ["Cmd,30,{0F}{01}A", "Cmd2,30,{0F01}A"],      // 固定バイトの区切り方
+        ["Cmd,30,{0F 01}A", "Cmd2,30,{0F}{01}A"],     // 固定バイトの中の空白
+        ["Cmd,30,", "Cmd2,30,"],                       // 引数なし
+        ["Cmd,30,Q", "Cmd2,30, Q "],                   // 解析できない仕様は空白を除いた文字列で比べる
+    ];
+    for (const [first, alias] of sameArgs) {
+        test(`同じ opcode で args の意味が同じなら何も出さない: ${first} / ${alias}`, () => {
+            assert.deepStrictEqual(check(`${first},,\n${alias},,\n`), { errors: [], warnings: [] });
+        });
+    }
+
+    const differentArgs: [string, string][] = [
+        ["AAAA", "AAA"],        // 数
+        ["1", "2"],             // 大きさ
+        ["A", "V"],             // 型 (大きさは同じ)
+        ["A", "T"],
+        ["(1)(1)", "(11)"],     // 省略できる単位
+        ["1(1)", "11"],         // 省略できるかどうか
+        ["", "1"],              // 引数のあるなし
+        ["{00}1", "{01}1"],     // 固定バイト
+        ["{00}1", "1{00}"],     // 固定バイトの位置
+        ["1", "Q"],             // 片方が解析できない
+    ];
+    for (const [firstArgs, aliasArgs] of differentArgs) {
+        test(`同じ opcode で args が違えば警告する: ${firstArgs || "(なし)"} / ${aliasArgs}`, () => {
+            assert.deepStrictEqual(check(`Cmd,74,${firstArgs},,\nAlias,74,${aliasArgs},,\n`), {
+                errors: [],
+                warnings: [`commands.csv の 3 行目: Alias は 2 行目の Cmd と opcode (0x74) が同じで、` +
+                    `args が違います (${aliasArgs} と ${firstArgs})。逆コンパイルでは Cmd を使います`],
+            });
+        });
+    }
+
+    test('行番号はファイルの行 (コメント・空行も数える)。3つ以上でも先の行と比べる', () => {
+        const result = check([
+            "# コメント",
+            "",
+            "\"#Org\",,,,",
+            "Cmd,74,AAAA,,",        // 5 行目
+            "Same,74,AAAA,,",       // 6 行目 (同じ引数なので警告しない)
+            "# コメント",
+            "Other,75,1,,",
+            "Alias,74,AAA,,",       // 9 行目
+            "Alias2,74,1,,",        // 10 行目
+        ].join("\r\n"));
+        assert.deepStrictEqual(result.errors, []);
+        assert.deepStrictEqual(result.warnings.map(w => /(\d+) 行目: .* (\d+) 行目の (\w+)/.exec(w)!.slice(1)),
+            [["9", "5", "Cmd"], ["10", "5", "Cmd"]]);
+    });
+
+    test('opcode のない行 (# の命令・複合命令) は名前が違えば何も出さない', () => {
+        assert.deepStrictEqual(check("\"#Org\",,,,\n\"#Raw\",,,,\n'A,,{0F00}A,,\n'B,,{0F00}A{09}1,,\n"),
+            { errors: [], warnings: [] });
+    });
+
+    const sameNames: [string, string][] = [
+        ["Wait,28,2,,\nWait,28,2,,\n",
+            "commands.csv の 3 行目: 命令名 Wait は 2 行目の Wait と同じです"],
+        // 大文字小文字だけが違う
+        ["Wait,28,2,,\n# x\nWAIT,29,1,,\n",
+            "commands.csv の 4 行目: 命令名 WAIT は 2 行目の Wait と同じです (大文字と小文字は区別しません)"],
+        // opcode も引数も違う
+        ["Wait,28,2,,\nOther,30,,,\nWait,31,4,,\n",
+            "commands.csv の 4 行目: 命令名 Wait は 2 行目の Wait と同じです"],
+        // # の命令・opcode のない複合命令
+        ["\"#Org\",,,,\n\"#org\",,,,\n",
+            "commands.csv の 3 行目: 命令名 #org は 2 行目の #Org と同じです (大文字と小文字は区別しません)"],
+        ["'Msg,,{0F00}A,,\n'Msg,,{0F00}A{09}1,,\n",
+            "commands.csv の 3 行目: 命令名 'Msg は 2 行目の 'Msg と同じです"],
+    ];
+    for (const [body, message] of sameNames) {
+        test(`同じ名前の行はエラー: ${message}`, () => {
+            assert.deepStrictEqual(check(body), { errors: [message], warnings: [] });
+        });
+    }
+
+    test('同じ名前の行は opcode の比較に使わない。3つ目もエラー', () => {
+        // 2 行目の Wait (28) と 3 行目の Wait (28, 引数違い) は名前のエラーだけ。4 行目は 3 行目ではなく 2 行目と比べる
+        const result = check("Wait,28,2,,\nWait,28,1,,\nwait,28,4,,\nDelay,28,2,,\n");
+        assert.deepStrictEqual(result.errors.map(e => /(\d+) 行目/.exec(e)![1]), ["3", "4"]);
+        assert.deepStrictEqual(result.warnings, []);
+    });
+
+    test('compiler の commands.csv には重複がない (隣のフォルダにあるとき)', function () {
+        const csvPath = path.join(__dirname, "..", "..", "..", "gen3-script-compiler", "data", "commands.csv");
+        if (!fs.existsSync(csvPath)) {
+            this.skip();
+        }
+        assert.deepStrictEqual(checkCommandsCsv(fs.readFileSync(csvPath, "utf8")), { errors: [], warnings: [] });
     });
 });
 
