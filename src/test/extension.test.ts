@@ -319,6 +319,19 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         assert.deepStrictEqual(await waitFor(() => errorsOf(tableUri), d => d.length === 0), []);
     });
 
+    test('CSV の値の中で改行すると、その行をエラーにし、続きの行を命令として読まない', async () => {
+        const csvUri = vscode.Uri.file(csvPath);
+        const errorLines = () => vscode.languages.getDiagnostics(csvUri).map(d =>
+            `${d.range.start.line}:${vscode.DiagnosticSeverity[d.severity]}:${d.message.startsWith('引用符 " が閉じない')}`);
+        const first = csvOriginal.split(/\r?\n/).length - 1;    // 書き足した行 (0 から)
+        fs.appendFileSync(csvPath, 'Foo,F0,,説明,"**Foo**\r\n# 続き"\r\nBar,F1,,,\r\n');
+        assert.deepStrictEqual(await waitFor(() => completionNames(sample), n => n.length === 0), []);
+        assert.deepStrictEqual(await waitFor(errorLines, d => d.length > 0), [`${first}:Error:true`]);
+        fs.writeFileSync(csvPath, csvOriginal);
+        assert.deepStrictEqual(await waitFor(() => completionNames(sample), n => n.length > 0), ALL_COMMANDS);
+        assert.deepStrictEqual(errorLines(), []);
+    });
+
     test('読み込めないパスでは命令がなくなる。compiler.py を指定したときはそのフォルダを使う', async () => {
         await setCompilerPath("nothing");
         assert.deepStrictEqual(await waitFor(() => completionNames(sample), names => names.length === 0), []);

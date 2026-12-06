@@ -49,12 +49,12 @@ const TABLE_COLUMNS = ["name", "opcode"];
  * - 先頭の BOM は無視する (メモ帳などで保存した UTF-8)
  * - 空行と # で始まる行 (コメント) は飛ばす。命令名が # で始まる行は "#Static" のように引用符で囲む
  * - "..." の中の , と "" (引用符そのもの) に対応する
- * - 見出しの行が決まった形でなければ (name・opcode・args の列がない) 命令はなし (コンパイラも止まる)。
- *   detail・hover の列がなければ空とする
+ * - 引用符が閉じないまま終わる行 (値の中の改行) があるか、見出しの行が決まった形でなければ (name・opcode・args の列がない)
+ *   命令はなし (コンパイラも止まる)。detail・hover の列がなければ空とする
  */
 export function parseCommandsCsv(text: string): CommandDef[] {
     const table = parseCsvWithHeader(text, false);
-    if (table === null || checkHeader(table, COMMANDS_COLUMNS, COMMANDS_HEADER)) {
+    if (table === null || checkQuotes(text).length > 0 || checkHeader(table, COMMANDS_COLUMNS, COMMANDS_HEADER)) {
         return [];
     }
     return table.rows.map(row => ({ detail: "", hover: "", ...row }));
@@ -133,6 +133,26 @@ export function formatCsvProblem(problem: CsvProblem, fileName = "commands.csv")
 }
 
 /**
+ * 引用符 " が閉じないまま終わる行を調べる (コンパイラと同じ規則)。CSV は1行に1件を書き、値の中で改行しない決まり。
+ * 閉じていなければ、値の中で改行したか、値の中の " を "" と書いていない。" の数が奇数なら閉じていない ("" は偶数のまま)。
+ * コメントと空行は調べない
+ */
+function checkQuotes(text: string): CsvProblem[] {
+    const problems: CsvProblem[] = [];
+    text.replace(/^\uFEFF/, "").split(/\r?\n/).forEach((line, i) => {
+        const trimmed = line.trim();
+        if (trimmed !== "" && !trimmed.startsWith("#") && (line.split('"').length - 1) % 2 === 1) {
+            problems.push({
+                line: i + 1, severity: "error",
+                message: '引用符 " が閉じないまま行が終わっています。1行に1件を書き、値の中で改行しないでください ' +
+                    '(改行は \\n、値の中の " は "" と書きます)',
+            });
+        }
+    });
+    return problems;
+}
+
+/**
  * 見出しの行が決まった形か調べる (コンパイラと同じ規則)。columns の列がなければエラー。
  * 見出しの行を消した・# を付けた・並べ替えた・上に題名の行を足した、などの事故を知らせる
  */
@@ -153,12 +173,17 @@ function checkHeader(table: { headers: string[]; headerLine: number } | null,
 
 /**
  * commands.csv の書き誤りを調べる (コンパイラの CommandTable と同じ規則)。
- * - error:   見出しの行が決まった形でない (コンパイラは止まる。ほかは調べない)
+ * - error:   引用符が閉じないまま終わる行 (値の中の改行)・見出しの行が決まった形でない (コンパイラは止まる。ほかは調べない)
  *            同じ name の行 (大文字小文字は区別しない)。その命令を使うとコンパイラはエラーで止まる
  * - warning: 名前の空白・見出しより多い列・読めない args 列 (書き誤りと思われるもの)と、
  *            同じ opcode で args が違う行 (逆コンパイルには先の行を使う)
  */
 export function checkCommandsCsv(text: string): CsvProblem[] {
+    // 値の中の改行は、見出しより先にすべての行を調べる (コンパイラと同じ順。ほかは調べない)
+    const quoteProblems = checkQuotes(text);
+    if (quoteProblems.length > 0) {
+        return quoteProblems;
+    }
     const table = parseCsvWithHeader(text, false);
     const headerProblem = checkHeader(table, COMMANDS_COLUMNS, COMMANDS_HEADER);
     if (table === null || headerProblem) {
@@ -286,27 +311,33 @@ export const EMPTY_TABLES: CharTables = { text: [], braille: [] };
 /**
  * 文字表・点字表の中身を読む。形式は commands.csv と同じく見出しの行のある name,opcode,detail,hover (列の順は問わない)。
  * detail・hover の列がなければ空とする。
- * コンパイラの前の形式「16進,文字」の表と、見出しの行が決まった形でない表 (checkCharTableCsv がエラーを返す) は null
+ * コンパイラの前の形式「16進,文字」の表と、誤りのある表 (checkCharTableCsv がエラーを返す) は null
  */
 export function parseCharTableCsv(text: string): CommandDef[] | null {
     const table = parseCsvWithHeader(text, true);
-    if (table === null || checkHeader(table, TABLE_COLUMNS, TABLE_HEADER)) {
+    if (table === null || checkQuotes(text).length > 0 || checkHeader(table, TABLE_COLUMNS, TABLE_HEADER)) {
         return null;
     }
     return table.rows.map(row => ({ detail: "", hover: "", ...row }));
 }
 
 /**
- * 文字表・点字表の見出しの行の誤り (コンパイラと同じ規則)。なければ null。
- * 前の形式「16進,文字」(1行目の最初の値が 00 や FD 01 のような16進のバイト列) は誤りにしない
+ * 文字表・点字表の誤り (コンパイラと同じ規則。どれもコンパイラは止まる)。
+ * 引用符が閉じないまま終わる行 (値の中の改行) があればそれだけを、なければ見出しの行の誤りを返す。
+ * 前の形式「16進,文字」(1行目の最初の値が 00 や FD 01 のような16進のバイト列) は見出しの誤りにしない
  */
-export function checkCharTableCsv(text: string): CsvProblem | null {
+export function checkCharTableCsv(text: string): CsvProblem[] {
+    const quoteProblems = checkQuotes(text);
+    if (quoteProblems.length > 0) {
+        return quoteProblems;
+    }
     const table = parseCsvWithHeader(text, true);
     if (table !== null && table.headers.length >= 2 && !table.headers.includes("name") &&
         /^[0-9A-Fa-f]{2}( [0-9A-Fa-f]{2})*$/.test(table.headers[0])) {
-        return null;
+        return [];
     }
-    return checkHeader(table, TABLE_COLUMNS, TABLE_HEADER);
+    const headerProblem = checkHeader(table, TABLE_COLUMNS, TABLE_HEADER);
+    return headerProblem ? [headerProblem] : [];
 }
 
 /**

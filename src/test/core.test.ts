@@ -439,6 +439,33 @@ suite('parseCommandsCsv (A1: commands.csv を直接読む)', () => {
         });
     }
 
+    const QUOTE_ERROR = '引用符 " が閉じないまま行が終わっています。1行に1件を書き、値の中で改行しないでください ' +
+        '(改行は \\n、値の中の " は "" と書きます)';
+    // コンパイラの tests/test_api.py と同じ組み合わせ。続きの行も、引用符の数が奇数なら同じエラーになる
+    const unclosedQuotes: [string, string, number[]][] = [
+        ["値の中で改行した", 'Wait,28,2,ウェイト,"**Wait**\n待つ"\nEnd,02,,終了,\n', [2, 3]],
+        ["続きの行が # で始まる", 'Wait,28,2,ウェイト,"**Wait**\n# 注意"\nEnd,02,,終了,\nGoto,05,A,,\n', [2]],
+        ["続きの行が空行", 'Wait,28,2,ウェイト,"**Wait**\n\n待つ"\nEnd,02,,終了,\n', [2, 4]],
+        ["続きの行が , を含む", 'Wait,28,2,ウェイト,"**Wait**\nnn,フレーム"\nEnd,02,,終了,\n', [2, 3]],
+        ["値の中の \" を \"\" と書いていない", '# コメント\nEnd,02,,終了,\nWait,28,2,"ウェ"イト",\n', [4]],
+    ];
+    for (const [title, body, lines] of unclosedQuotes) {
+        test(`引用符が閉じないまま終わる行はエラーで、命令はなし: ${title}`, () => {
+            const text = "name,opcode,args,detail,hover\n" + body;
+            assert.deepStrictEqual(parseCommandsCsv(text), []);
+            assert.deepStrictEqual(checkCommandsCsv(text),
+                lines.map(line => ({ line, severity: "error", message: QUOTE_ERROR })));
+        });
+    }
+
+    test('値の中の改行は、見出しの行の誤りより先に調べる。"" とコメントの中の " は閉じていなくてよい', () => {
+        assert.deepStrictEqual(checkCommandsCsv('Name,opcode,args,detail,hover\nEnd,02,,,\nWait,28,2,,"a\n')
+            .map(p => [p.line, p.message === QUOTE_ERROR]), [[3, true]]);
+        const text = 'name,opcode,args,detail,hover\n# "コメント\nWait,28,2,"""待つ""","**Wait**, ""a"""\n';
+        assert.deepStrictEqual(checkCommandsCsv(text), []);
+        assert.deepStrictEqual(parseCommandsCsv(text).map(r => [r.detail, r.hover]), [['"待つ"', '**Wait**, "a"']]);
+    });
+
     test('見出しの行がなければ 1 行目のエラー', () => {
         assert.deepStrictEqual(checkCommandsCsv("# コメントだけ\n\n"), [{
             line: 1, severity: "error",
@@ -672,15 +699,15 @@ suite('parseCharTableCsv / tableEntryAt (文字表・点字表)', () => {
     test('前の形式 (16進,文字) は null で、見出しの誤りにはしない', () => {
         for (const text of ["#code,character\n01,あ\nFD 01,[Player]\n", "FD 01,[Player]\n"]) {
             assert.strictEqual(parseCharTableCsv(text), null);
-            assert.strictEqual(checkCharTableCsv(text), null);
+            assert.deepStrictEqual(checkCharTableCsv(text), []);
         }
     });
 
     test('detail・hover の列がなければ空とする。正しい見出しは誤りにしない', () => {
         const text = "name,opcode\nあ,01\n";
         assert.deepStrictEqual(parseCharTableCsv(text), [{ name: "あ", opcode: "01", detail: "", hover: "" }]);
-        assert.strictEqual(checkCharTableCsv(text), null);
-        assert.strictEqual(checkCharTableCsv(" name , opcode \nあ,01\n"), null);   // コンパイラと同じく空白は除く
+        assert.deepStrictEqual(checkCharTableCsv(text), []);
+        assert.deepStrictEqual(checkCharTableCsv(" name , opcode \nあ,01\n"), []);   // コンパイラと同じく空白は除く
     });
 
     // コンパイラの tests/test_api.py と同じ組み合わせ
@@ -694,19 +721,25 @@ suite('parseCharTableCsv / tableEntryAt (文字表・点字表)', () => {
         test(`見出しの行が決まった形でなければエラーで、表は null: ${header}`, () => {
             const text = `# コメント\n\n${header}\nい,02,,\n`;
             assert.strictEqual(parseCharTableCsv(text), null);
-            const problem = checkCharTableCsv(text)!;
-            assert.deepStrictEqual(problem, {
+            const [problem] = checkCharTableCsv(text);
+            assert.deepStrictEqual(checkCharTableCsv(text), [{
                 line: 3, severity: "error",
                 message: `見出しの行が決まった形ではありません (${missing} 列がありません)。name,opcode,detail,hover に戻してください`,
-            });
+            }]);
             assert.ok(formatCsvProblem(problem, "character_j.csv").startsWith("character_j.csv の 3 行目: "));
         });
     }
 
     test('見出しの行がない表はエラー', () => {
         assert.strictEqual(parseCharTableCsv("#コメントだけ\n"), null);
-        assert.strictEqual(checkCharTableCsv("#コメントだけ\n")!.message,
+        assert.strictEqual(checkCharTableCsv("#コメントだけ\n")[0].message,
             "見出しの行がありません。最初の行に name,opcode,detail,hover を書いてください");
+    });
+
+    test('値の中で改行した表はエラーで、表は null (見出しの誤りより先に、すべての行を出す)', () => {
+        const text = 'Name,opcode,detail,hover\n# "コメント\nあ,01,,"**あ**\n説明"\n"""",02,,\n';
+        assert.strictEqual(parseCharTableCsv(text), null);
+        assert.deepStrictEqual(checkCharTableCsv(text).map(p => [p.line, p.severity]), [[3, "error"], [4, "error"]]);
     });
 
     test('カーソルの位置にある、hover のある文字を返す (重なるときは長いほう)', () => {

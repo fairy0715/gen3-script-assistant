@@ -99,8 +99,8 @@ export class CommandStore implements vscode.Disposable {
         this.set(commands, tables);
 
         this.log.info(`commands.csv を読み込みました (${this.list.length} 件): ${csvPath}`);
-        // CSV の書き誤りは「問題」パネルと出力パネルに出す。エラー (見出しの行・同じ名前の行) は通知もする
-        // (見出しの行の誤りはコンパイラが止まる。同じ名前の行は、その命令を使うと止まる。拡張は先の行を使って動く)
+        // CSV の書き誤りは「問題」パネルと出力パネルに出す。エラー (値の中の改行・見出しの行・同じ名前の行) は通知もする
+        // (値の中の改行と見出しの行の誤りはコンパイラが止まる。同じ名前の行は、その命令を使うと止まる。拡張は先の行を使って動く)
         const problems = checkCommandsCsv(text);
         this.setCsvDiagnostics(csvPath, text, problems);
         for (const p of problems) {
@@ -140,8 +140,8 @@ export class CommandStore implements vscode.Disposable {
     }
 
     /**
-     * folder の文字表・点字表を読む。読めない表・前の形式の表・見出しの行が決まった形でない表は空にして知らせる
-     * (補完とホバーに文字が出なくなるだけで、命令は使える。見出しの行の誤りはコンパイラが止まるので、エラーとして知らせる)
+     * folder の文字表・点字表を読む。読めない表・前の形式の表・誤りのある表 (値の中の改行・見出しの行) は空にして知らせる
+     * (補完とホバーに文字が出なくなるだけで、命令は使える。値の中の改行と見出しの行の誤りはコンパイラが止まるので、エラーとして知らせる)
      */
     private async loadTables(folder: string): Promise<CharTables> {
         const tables: Record<keyof CharTables, CommandDef[]> = { text: [], braille: [] };
@@ -150,13 +150,15 @@ export class CommandStore implements vscode.Disposable {
             const tablePath = path.join(folder, TABLE_FILES[kind]);
             try {
                 const text = await fs.promises.readFile(tablePath, "utf8");
-                const headerProblem = checkCharTableCsv(text);
+                const tableProblems = checkCharTableCsv(text);
                 const rows = parseCharTableCsv(text);
-                if (headerProblem) {
-                    this.setCsvDiagnostics(tablePath, text, [headerProblem]);
-                    const message = formatCsvProblem(headerProblem, TABLE_FILES[kind]);
-                    this.log.error(message);
-                    void vscode.window.showErrorMessage(`Gen3 Script: ${message}`);
+                if (tableProblems.length > 0) {
+                    this.setCsvDiagnostics(tablePath, text, tableProblems);
+                    tableProblems.forEach(p => this.log.error(formatCsvProblem(p, TABLE_FILES[kind])));
+                    const more = tableProblems.length > 1
+                        ? ` (ほか ${tableProblems.length - 1} 件。「問題」パネルに出ています)` : "";
+                    void vscode.window.showErrorMessage(
+                        `Gen3 Script: ${formatCsvProblem(tableProblems[0], TABLE_FILES[kind])}${more}`);
                 } else if (rows === null) {
                     problems.push(`${TABLE_FILES[kind]} が前の形式です (gen3-script-compiler を新しくしてください)`);
                     this.log.warn(`前の形式の表は読みません (見出しの行 name,opcode,detail,hover がない): ${tablePath}`);
