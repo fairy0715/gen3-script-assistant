@@ -208,6 +208,8 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
             [{ optional: false, types: ["1"] }, { optional: true, types: ["1", "2"] }]);
         assert.strictEqual(parseArgsSpec("1X"), null);
         assert.strictEqual(parseArgsSpec("(12"), null);
+        // 空白 (全角スペースを含む) は、どこにあっても無視する
+        assert.deepStrictEqual(parseArgsSpec(" 1 ( 2　A ) {0F 01} "), parseArgsSpec("1(2A){0F01}"));
     });
 
     test('同じ名前の命令が複数あれば、引数は調べずに命令をエラーにする (大文字と小文字は区別しない)', () => {
@@ -512,7 +514,9 @@ suite('checkCommandsCsv (commands.csv の書き誤り)', () => {
         ["Cmd,30,{0F}{01}A", "Cmd2,30,{0F01}A"],      // 固定バイトの区切り方
         ["Cmd,30,{0F 01}A", "Cmd2,30,{0F}{01}A"],     // 固定バイトの中の空白
         ["Cmd,30,", "Cmd2,30,"],                       // 引数なし
+        ["Cmd,30,1(2A)", "Cmd2,30, 1 ( 2　A ) "],      // 空白 (全角スペースを含む) は無視する
         ["Cmd,30,Q", "Cmd2,30, Q "],                   // 解析できない仕様は空白を除いた文字列で比べる
+        ["Cmd,30,QR", "Cmd2,30,Q R"],
     ];
     for (const [first, alias] of sameArgs) {
         test(`同じ opcode で args の意味が同じなら何も出さない: ${first} / ${alias}`, () => {
@@ -607,7 +611,7 @@ suite('checkCommandsCsv (commands.csv の書き誤り)', () => {
     });
 
     // コンパイラの tests/test_api.py と同じ組み合わせ
-    for (const args of ["1X", "1 2", "a", "(12", "(1X)", "{0F", "{0G}1", "{ABC}1", "{}1"]) {
+    for (const args of ["1X", "a", "(12", "(1X)", "{0F", "{0G}1", "{ABC}1", "{}1"]) {
         test(`args 列を読めない行を警告する: ${args}`, () => {
             assert.deepStrictEqual(check(`# コメント\nWait,28,2,,\nBad,F1,${args},,\n`), {
                 errors: [],

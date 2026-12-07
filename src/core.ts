@@ -252,10 +252,11 @@ function isArgsSpecValid(spec: string): boolean {
 
 /**
  * args 列を比べるための値 (コンパイラの args_spec_key と同じ規則)。書き方が違っても意味が同じなら同じ値になる
- * ({0f}{01} と {0F01} など)。解析できない仕様は、前後の空白を除いた文字列で比べる
+ * ({0f}{01} と {0F01} など)。空白 (全角スペースを含む) は無視し、解析できない仕様は空白を除いた文字列で比べる
  */
 function argsSpecKey(spec: string): string {
-    const raw = "raw:" + spec.trim();
+    spec = spec.replace(/\s+/g, "");
+    const raw = "raw:" + spec;
     const parts: string[] = [];
     let fixed = "";     // 続けて書いた固定のバイト列 (16進の大文字)
     const flush = () => {
@@ -871,8 +872,9 @@ export interface ArgItem {
     types: string[];
 }
 
-/** args 列を読む (コンパイラの parse_args_spec と同じ規則)。書き方が誤っていれば null */
+/** args 列を読む (コンパイラの parse_args_spec と同じ規則。空白は無視する)。書き方が誤っていれば null */
 export function parseArgsSpec(spec: string): ArgItem[] | null {
+    spec = spec.replace(/\s+/g, "");
     const items: ArgItem[] = [];
     let i = 0;
     while (i < spec.length) {
