@@ -194,6 +194,11 @@ suite('labelHoverAt (ラベルのホバー: 定義とその後の中身)', () =>
         assert.strictEqual(labelHoverAt(doc, 3, 13), null);           // コメント
     });
 
+    test('大文字と小文字は区別しない', () => {
+        assert.deepStrictEqual(labelHoverAt(["Goto @MAIN", "#Org @Main", "End"], 0, 6),
+            { name: "MAIN", line: 1, lines: ["End"], truncated: false });
+    });
+
     test('上限を超えたら打ち切る (ブロックは中身 10 行、スクリプトは 5 行)', () => {
         const block = ["Goto @t", "#Org @t", "#Text", ...Array.from({ length: 12 }, (_, i) => `${i}`), "#EndText"];
         assert.deepStrictEqual(labelHoverAt(block, 0, 6),
@@ -209,12 +214,10 @@ suite('checkLabels (2-3: ラベルの診断)', () => {
         assert.deepStrictEqual(labels(["Goto @main", "#Org @main", "End"]), []);
     });
 
-    test('大文字と小文字は区別する (違う場合は案内を付ける)', () => {
-        const problems = labels(["#Org @Main", "Goto @main", "Goto @Main"]);
-        assert.strictEqual(problems.length, 1);
-        assert.strictEqual(problems[0].severity, "error");
-        assert.strictEqual(problems[0].line, 1);
-        assert.match(problems[0].message, /@main は定義されていません.*@Main は定義されています/);
+    test('大文字と小文字は区別しない (コンパイラと同じ)。大文字と小文字だけが違う定義は二重定義', () => {
+        assert.deepStrictEqual(labels(["#Org @Main", "Goto @main", "Goto @MAIN", "Wait (@Main - @main)"]), []);
+        assert.deepStrictEqual(labels(["#Org @Main", "Goto @Main", "#Org @MAIN"]).map(p => [p.severity, p.line, p.message]),
+            [["error", 2, "ラベル @MAIN は 1 行目ですでに定義されています (@Main。大文字と小文字は区別しません)"]]);
     });
 
     test('未定義の参照は error (コンパイラも止まる)、範囲は @ から名前の終わりまで', () => {
@@ -450,6 +453,9 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
             ["information", 22, backward("r")],
             ["information", 23, "@later の先は #Thumb ではないため、+1 せずにそのままのアドレスにします (Thumb の関数なら #Thumb で書くか、(@later + 1) と書きます)"],
         ]);
+        // ラベル名は大文字と小文字を区別しない (#Thumb の先・前で定義したかも同じ)
+        assert.deepStrictEqual(checkArgs(parseLines(["#Org @T", "#Thumb", "bx lr", "#EndThumb",
+            "CallAsm @t", "CallAsm (@T + 2)"]), cmds), []);
         // #RamScript の先頭の直後は 4 バイト境界にある
         assert.deepStrictEqual(checkArgs(parseLines(["#RamScript", "#Org @r", "#Raw 7047", "#Org @m",
             "CallAsm (0x02028B2C + @r - @m + 1)"]), cmds), []);

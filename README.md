@@ -47,7 +47,7 @@
   アセンブラ (binutils) の版によらず誤りになるものだけを出します。版によって結果が変わるもの (`nop.n`・`udf` など) や即値の範囲は、コンパイル時に確かめます
 - 説明 (`detail`) に「（非推奨）」とある命令 (commands.csv)・文字 (`#Text` の中、文字表)・点字 (`#Braille` の中、点字表) の警告  
   設定 `gen3script.warnDeprecated` で切り替えられます (既定はオン)
-- 規則は gen3-script-compiler と同じです (ラベルは大文字と小文字を区別します)
+- 規則は gen3-script-compiler と同じです (ラベルは大文字と小文字を区別しません)
 
 ## 開発
 

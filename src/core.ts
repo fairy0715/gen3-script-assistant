@@ -866,7 +866,8 @@ export function labelHoverAt(lines: string[], line: number, character: number): 
     if (!use) {
         return null;
     }
-    const defLine = infos.findIndex((info, i) => labelTokens(info, i).some(t => t.definition && t.name === use.name));
+    const defLine = infos.findIndex((info, i) =>
+        labelTokens(info, i).some(t => t.definition && t.name.toLowerCase() === use.name.toLowerCase()));
     if (defLine < 0) {
         return null;
     }
@@ -920,16 +921,16 @@ export function labelHoverAt(lines: string[], line: number, character: number): 
 /**
  * ラベルの定義 (#Org @name) と参照 (引数の @name) を調べる。
  * 対象はブロック外の命令の行だけ (#Text・#Braille の文字列や #Thumb の @ コメントは対象外)。
- * 大文字と小文字は区別する (コンパイラと同じ)。
+ * 大文字と小文字は区別しない (コンパイラと同じ)。
  *
  * - ラベル名が英数字と _ でない: error
- * - 同じラベルの2回目以降の定義: error
+ * - 同じラベルの2回目以降の定義 (大文字と小文字だけが違うものも): error
  * - 定義されていないラベルの参照: error (コンパイラも Undefined label で止まる)
  * - どこからも参照されていない定義: information
  */
 export function checkLabels(infos: LineInfo[]): Problem[] {
     const problems: Problem[] = [];
-    const defs = new Map<string, LabelUse>();   // 名前 → 最初の定義
+    const defs = new Map<string, LabelUse>();   // 名前 (小文字) → 最初の定義
     const refs: LabelUse[] = [];
 
     const badName = (use: LabelUse) => {
@@ -950,35 +951,34 @@ export function checkLabels(infos: LineInfo[]): Problem[] {
                 refs.push(use);
                 continue;
             }
-            const first = defs.get(use.name);
+            const first = defs.get(use.name.toLowerCase());
             if (first) {
                 problems.push({
                     ...use,
-                    message: `ラベル @${use.name} は ${first.line + 1} 行目ですでに定義されています`,
+                    message: `ラベル @${use.name} は ${first.line + 1} 行目ですでに定義されています` +
+                        (first.name !== use.name ? ` (@${first.name}。大文字と小文字は区別しません)` : ""),
                     severity: "error",
                 });
             } else {
-                defs.set(use.name, use);
+                defs.set(use.name.toLowerCase(), use);
             }
         }
     });
 
     for (const ref of refs) {
-        if (defs.has(ref.name)) {
+        if (defs.has(ref.name.toLowerCase())) {
             continue;
         }
-        const sameIgnoringCase = [...defs.keys()].find(name => name.toLowerCase() === ref.name.toLowerCase());
         problems.push({
             ...ref,
-            message: `ラベル @${ref.name} は定義されていません (#Org @${ref.name} が必要です)` +
-                (sameIgnoringCase ? `。大文字と小文字は区別されます (@${sameIgnoringCase} は定義されています)` : ""),
+            message: `ラベル @${ref.name} は定義されていません (#Org @${ref.name} が必要です)`,
             severity: "error",
         });
     }
 
-    const used = new Set(refs.map(ref => ref.name));
-    for (const def of defs.values()) {
-        if (!used.has(def.name)) {
+    const used = new Set(refs.map(ref => ref.name.toLowerCase()));
+    for (const [key, def] of defs) {
+        if (!used.has(key)) {
             problems.push({
                 ...def,
                 message: `ラベル @${def.name} は定義されていますが、どこからも参照されていません`,
@@ -1130,7 +1130,9 @@ export function parseArgExpr(text: string): ArgExpr | string | undefined {
     const combine = (a: ArgExpr, b: ArgExpr, sign: bigint): ArgExpr => {
         const labels = new Map(a.labels);
         for (const [name, coef] of b.labels) {
-            labels.set(name, (labels.get(name) ?? 0n) + sign * coef);
+            // 大文字と小文字だけが違う名前は同じラベル (先に出てきた書き方の名前にまとめる)
+            const key = [...labels.keys()].find(k => k.toLowerCase() === name.toLowerCase()) ?? name;
+            labels.set(key, (labels.get(key) ?? 0n) + sign * coef);
         }
         return { value: a.value + sign * b.value, labels };
     };
@@ -1220,7 +1222,7 @@ function parenDepth(text: string): number {
 const THUMB_EVEN_MESSAGE = "式の値が偶数になります。#Thumb の先のラベルには自動で +1 するので、+1 は書きません";
 
 /**
- * #Org @x で定義したラベルの情報。
+ * #Org @x で定義したラベルの情報。どれもラベル名は小文字にしたもの (大文字と小文字は区別しない)
  * - defined: ラベル名 → 定義した行 (最初の定義)
  * - thumb: #Thumb ブロックの先頭にあるラベル。#Org @x の次の行 (空行・コメントの行と、続けて書いた #Org @y は飛ばす) が
  *   #Thumb なら、#Thumb の先頭のラベル (コンパイラは、#Thumb の先頭と同じ位置のラベルを Thumb の関数とし、F 引数で +1 する)
@@ -1240,7 +1242,7 @@ function functionLabels(infos: LineInfo[]): { defined: Map<string, number>; thum
         const [first, target] = info.tokens;
         const name = info.kind === "code" ? first.text.toLowerCase() : "";
         if (name === "#org" && target?.text.startsWith("@")) {
-            const label = target.text.slice(1);
+            const label = target.text.slice(1).toLowerCase();
             if (!defined.has(label)) {
                 defined.set(label, line);
             }
@@ -1327,11 +1329,12 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
         });
         // F 引数で呼ぶ、#Thumb の先でないラベル (target) を前で定義していて、4 バイト境界にあると分からないなら知らせる。
         // コンパイラは、後ろで定義するラベルは 00 を入れて揃えるが、前で定義したラベルは揃えられずエラーにする
-        const noteBackward = (token: Token, target: string) => {
+        const noteBackward = (token: Token, name: string) => {
+            const target = name.toLowerCase();
             const definedAt = defined.get(target);
             if (definedAt !== undefined && definedAt < line && !thumb.has(target) && !aligned.has(target)) {
-                information(token, `@${target} は呼ぶ行より前で定義しているため、4バイト境界にないとコンパイルエラーになります ` +
-                    `(#Thumb で書くか、#Org @${target} を呼ぶ行より後ろに置くと自動で揃います)`);
+                information(token, `@${name} は呼ぶ行より前で定義しているため、4バイト境界にないとコンパイルエラーになります ` +
+                    `(#Thumb で書くか、#Org @${name} を呼ぶ行より後ろに置くと自動で揃います)`);
             }
         };
         // 同じ名前の行が複数ある命令は、使った行でコンパイラが止まる (# の命令も同じ)
@@ -1397,11 +1400,11 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
                         const target = [...expr.labels.keys()][0];
                         if (labelWeight(expr) !== 1n || expr.labels.size !== 1) {
                             error(token, "関数のアドレスの式に書けるラベルは1つだけです (例: (@f + 4))");
-                        } else if (thumb.has(target)) {
+                        } else if (thumb.has(target.toLowerCase())) {
                             if (expr.value % 2n !== 0n) {
                                 error(token, THUMB_EVEN_MESSAGE);
                             }
-                        } else if (defined.has(target)) {
+                        } else if (defined.has(target.toLowerCase())) {
                             // #Thumb の先でないラベルは揃えた位置 (偶数) にそのまま置かれるので、数値が偶数なら ARM になる
                             if (expr.value % 2n === 0n) {
                                 information(token, `式の値が偶数になるため、ARM として実行されます (@${target} の先は ` +
@@ -1434,7 +1437,8 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
                         "VirtualGoto など Virtual 系の命令を使ってください");
                 } else if (type === "V" && !hasVirtualBase) {
                     error(token, "仮想アドレスのラベルを使う前に、SetVirtualAddress で基準を決めてください");
-                } else if (type === "F" && defined.has(token.text.slice(1)) && !thumb.has(token.text.slice(1))) {
+                } else if (type === "F" && defined.has(token.text.slice(1).toLowerCase())
+                    && !thumb.has(token.text.slice(1).toLowerCase())) {
                     information(token, `${token.text} の先は #Thumb ではないため、+1 せずにそのままのアドレスにします ` +
                         `(Thumb の関数なら #Thumb で書くか、(${token.text} + 1) と書きます)`);
                     noteBackward(token, token.text.slice(1));
