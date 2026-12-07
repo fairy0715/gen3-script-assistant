@@ -906,9 +906,9 @@ export function checkLabels(infos: LineInfo[]): Problem[] {
 // ===============================
 
 /** 引数の型 (コンパイラの ARG_TYPES と同じ。書き方はコンパイラの README) */
-const ARG_TYPES = ["1", "2", "4", "A", "V", "T", "B"];
+const ARG_TYPES = ["1", "2", "4", "A", "V", "F", "B"];
 /** ラベルを書ける型 */
-const LABEL_ARG_TYPES = ["A", "V", "T"];
+const LABEL_ARG_TYPES = ["A", "V", "F"];
 
 /** args 列の1要素。optional は省略できるまとまり ( ... )。固定のバイト列 {12AB} は引数を取らないので含めない */
 export interface ArgItem {
@@ -1128,7 +1128,34 @@ function parenDepth(text: string): number {
     return depth;
 }
 
-const THUMB_EVEN_MESSAGE = "式の値が偶数になります。Thumb の関数のアドレスは奇数にします (ラベルには自動で +1 します)";
+const THUMB_EVEN_MESSAGE = "式の値が偶数になります。#Thumb の先のラベルには自動で +1 するので、+1 は書きません";
+
+/**
+ * #Org @x で定義したラベル (defined) と、そのうち #Thumb ブロックの先頭にあるもの (thumb)。
+ * #Org @x の次の行 (空行・コメントの行と、続けて書いた #Org @y は飛ばす) が #Thumb なら、#Thumb の先頭のラベル
+ * (コンパイラは、#Thumb の先頭と同じ位置のラベルを Thumb の関数とし、F 引数で +1 する)
+ */
+function functionLabels(infos: LineInfo[]): { defined: Set<string>; thumb: Set<string> } {
+    const defined = new Set<string>();
+    const thumb = new Set<string>();
+    let pending: string[] = [];
+    for (const info of infos) {
+        if (info.kind === "blank") {
+            continue;
+        }
+        const [first, target] = info.tokens;
+        if (info.kind === "code" && first.text.toLowerCase() === "#org" && target?.text.startsWith("@")) {
+            defined.add(target.text.slice(1));
+            pending.push(target.text.slice(1));
+            continue;
+        }
+        if (info.kind === "blockStart" && info.block === "thumb") {
+            pending.forEach(name => thumb.add(name));
+        }
+        pending = [];
+    }
+    return { defined, thumb };
+}
 
 /** ラベルの係数の合計。0 ならラベル同士の差だけで、値は置かれる位置によらない */
 function labelWeight(expr: ArgExpr): bigint {
@@ -1143,12 +1170,14 @@ function labelWeight(expr: ArgExpr): bigint {
  * 命令の引数を、commands.csv の args 列の型で調べる。どれもコンパイラがエラーで止まるもの:
  * - 引数の数が合わない (Not enough arguments / Too many arguments)
  * - ラベルを書けない引数 (1・2・4・B) のラベル
- * - #RamScript での、ラベルの絶対アドレス (A・T)
+ * - #RamScript での、ラベルの絶対アドレス (A・F)
  * - 仮想アドレスの基準 (B を持つ命令。SetVirtualAddress) より前の、仮想アドレス (V) のラベル
  * - 数値の書き方の誤りと、引数の大きさに収まらない値
  * - 式 ((0x02000061 + @resume - @main) など) の書き方の誤り・閉じていない ( 、ラベルの使い方の誤り
- *   (ラベル同士の差でない式は A・T だけで、#RamScript では使えない)、ラベルを含まない式の値の範囲
+ *   (ラベル同士の差でない式は A・F だけで、#RamScript では使えない)、ラベルを含まない式の値の範囲
+ * - F (関数のアドレス) の式で、ラベルのアドレスが2つ以上あるものと、#Thumb の先のラベルに +1 を書いて偶数になるもの
  * - args 列を読めない命令と、同じ名前の行が複数ある命令 (commands.csv の誤り)
+ * 情報として、F の引数にラベルを1つ書き、その先が #Thumb でないもの (+1 せずにそのままのアドレスになる) も出す。
  * 対象は # で始まらない命令だけ (#Org などはコンパイラが別に扱う。ただし同じ名前の行は # の命令も調べる)。
  * ラベル名の書き方と未定義のラベルは checkLabels が調べる
  */
@@ -1167,6 +1196,7 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
     const problems: Problem[] = [];
     let ramScript = false;
     let hasVirtualBase = false;
+    const { defined, thumb } = functionLabels(infos);
 
     infos.forEach((info, line) => {
         if (info.kind !== "code") {
@@ -1238,11 +1268,12 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
                         error(token, "この引数にはラベルのアドレスを書けません。式に書けるのは、ラベル同士の差 (@a - @b) だけです");
                     } else if (ramScript) {
                         error(token, "#RamScript では、式に書けるのはラベル同士の差 (@a - @b) だけです (置かれる位置が決まらないため)");
-                    } else if (type === "T") {
-                        // T: ラベル1つ ± 数値の形だけ。ラベルは 4 バイト境界に揃えて +1 するので、数値が奇数なら偶数になる
+                    } else if (type === "F") {
+                        // F: ラベル1つ ± 数値の形だけ。#Thumb の先のラベルは 4 バイト境界に揃えて +1 するので、
+                        // 数値が奇数なら偶数になる
                         if (labelWeight(expr) !== 1n || expr.labels.size !== 1) {
-                            error(token, "Thumb の関数のアドレスの式に書けるラベルは1つだけです (例: (@f + 4))");
-                        } else if (expr.value % 2n !== 0n) {
+                            error(token, "関数のアドレスの式に書けるラベルは1つだけです (例: (@f + 4))");
+                        } else if (thumb.has([...expr.labels.keys()][0]) && expr.value % 2n !== 0n) {
                             error(token, THUMB_EVEN_MESSAGE);
                         }
                     }
@@ -1253,8 +1284,6 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
                     const shown = expr.value < 0n ? `-0x${(-expr.value).toString(16).toUpperCase()}`
                         : `0x${expr.value.toString(16).toUpperCase()}`;
                     error(token, `式の値 ${shown} は、${size} バイトの引数の範囲 (0〜0x${max.toString(16).toUpperCase()}) の外です`);
-                } else if (type === "T" && expr.labels.size === 0 && expr.value % 2n === 0n) {
-                    error(token, THUMB_EVEN_MESSAGE);
                 }
                 return;
             }
@@ -1266,6 +1295,12 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
                         "VirtualGoto など Virtual 系の命令を使ってください");
                 } else if (type === "V" && !hasVirtualBase) {
                     error(token, "仮想アドレスのラベルを使う前に、SetVirtualAddress で基準を決めてください");
+                } else if (type === "F" && defined.has(token.text.slice(1)) && !thumb.has(token.text.slice(1))) {
+                    problems.push({
+                        line, start: token.start, end: token.start + token.text.length, severity: "information",
+                        message: `${token.text} の先は #Thumb ではないため、+1 せずにそのままのアドレスにします ` +
+                            `(Thumb の関数なら #Thumb で書くか、(${token.text} + 1) と書きます)`,
+                    });
                 }
                 return;
             }

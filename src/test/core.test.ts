@@ -201,7 +201,7 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
     const cmds: CommandDef[] = [
         { name: "#Org", args: "" }, { name: "#RamScript", args: "" },
         { name: "Wait", args: "2" }, { name: "End", args: "" }, { name: "Goto", args: "A" },
-        { name: "GotoStd", args: "1" }, { name: "CallAsm", args: "T" }, { name: "SetVirtualAddress", args: "B" },
+        { name: "GotoStd", args: "1" }, { name: "CallAsm", args: "F" }, { name: "SetVirtualAddress", args: "B" },
         { name: "VirtualGoto", args: "V" }, { name: "Trainer", args: "122A(A)(A)(A)" },
         { name: "'Message", args: "{0F00}A{09}1" }, { name: "Pair", args: "1(12)" }, { name: "Broken", args: "1X" },
         { name: "BadFixed", args: "{0G}1" },
@@ -333,18 +333,31 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
         ]);
     });
 
-    test('式: T はラベル1つ ± 数値だけで、値が偶数ならエラー', () => {
-        const even = "式の値が偶数になります。Thumb の関数のアドレスは奇数にします (ラベルには自動で +1 します)";
-        const many = "Thumb の関数のアドレスの式に書けるラベルは1つだけです (例: (@f + 4))";
+    test('式: F はラベル1つ ± 数値だけで、#Thumb の先に +1 を書くとエラー', () => {
+        const even = "式の値が偶数になります。#Thumb の先のラベルには自動で +1 するので、+1 は書きません";
+        const many = "関数のアドレスの式に書けるラベルは1つだけです (例: (@f + 4))";
         assert.deepStrictEqual(check([
-            "CallAsm (@f + 1)", "CallAsm (0x08001000 + 0x10)", "CallAsm (@f + @b - @a)", "CallAsm (2 * @f)",
-            "CallAsm (@b - @a)", "#Org @a", "#Org @b", "#Org @f",
+            "CallAsm (@f + 1)", "CallAsm (@r + 1)", "CallAsm (0x08001000 + 0x10)", "CallAsm (@f + @b - @a)",
+            "CallAsm (2 * @f)", "CallAsm (@b - @a)", "#Org @a", "#Org @b", "#Org @r", "#Raw 7047",
+            "#Org @f", "#Thumb", "bx lr", "#EndThumb",
         ]).map(p => [p[0], p[3]]), [
             [0, even],
-            [1, even],
-            [2, many],
             [3, many],
+            [4, many],
         ]);
+    });
+
+    test('F のラベルの先が #Thumb でなければ、+1 しないことを情報で知らせる', () => {
+        const info = (name: string) => `@${name} の先は #Thumb ではないため、+1 せずにそのままのアドレスにします ` +
+            `(Thumb の関数なら #Thumb で書くか、(@${name} + 1) と書きます)`;
+        const problems = checkArgs(parseLines([
+            "CallAsm @r", "CallAsm @f", "CallAsm @g", "CallAsm @none", "CallAsm (@r + 1)",
+            "#Org @r", "#Raw 7047",
+            // 空行・コメントの行と、続けて書いた #Org は飛ばして #Thumb を探す
+            "#Org @f", "", "// メモ", "#Org @g", "#Thumb", "bx lr", "#EndThumb",
+        ]), cmds);
+        assert.deepStrictEqual(problems.map(p => [p.severity, p.line, p.start, p.end, p.message]),
+            [["information", 0, 8, 10, info("r")]]);
     });
 
     test('式: #RamScript ではラベル同士の差だけ使える', () => {
@@ -606,7 +619,7 @@ suite('checkCommandsCsv (commands.csv の書き誤り)', () => {
         ["AAAA", "AAA"],        // 数
         ["1", "2"],             // 大きさ
         ["A", "V"],             // 型 (大きさは同じ)
-        ["A", "T"],
+        ["A", "F"],
         ["(1)(1)", "(11)"],     // 省略できる単位
         ["1(1)", "11"],         // 省略できるかどうか
         ["", "1"],              // 引数のあるなし
