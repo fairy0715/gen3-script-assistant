@@ -1131,30 +1131,49 @@ function parenDepth(text: string): number {
 const THUMB_EVEN_MESSAGE = "式の値が偶数になります。#Thumb の先のラベルには自動で +1 するので、+1 は書きません";
 
 /**
- * #Org @x で定義したラベル (defined) と、そのうち #Thumb ブロックの先頭にあるもの (thumb)。
- * #Org @x の次の行 (空行・コメントの行と、続けて書いた #Org @y は飛ばす) が #Thumb なら、#Thumb の先頭のラベル
- * (コンパイラは、#Thumb の先頭と同じ位置のラベルを Thumb の関数とし、F 引数で +1 する)
+ * #Org @x で定義したラベルの情報。
+ * - defined: ラベル名 → 定義した行 (最初の定義)
+ * - thumb: #Thumb ブロックの先頭にあるラベル。#Org @x の次の行 (空行・コメントの行と、続けて書いた #Org @y は飛ばす) が
+ *   #Thumb なら、#Thumb の先頭のラベル (コンパイラは、#Thumb の先頭と同じ位置のラベルを Thumb の関数とし、F 引数で +1 する)
+ * - aligned: 4 バイト境界にあると分かるラベル。#Org <アドレス>・#Static <アドレス> (4 の倍数) と #RamScript (先頭) の
+ *   直後のラベル (間は空行・コメントの行と、続けて書いた #Org @y だけ)
  */
-function functionLabels(infos: LineInfo[]): { defined: Set<string>; thumb: Set<string> } {
-    const defined = new Set<string>();
+function functionLabels(infos: LineInfo[]): { defined: Map<string, number>; thumb: Set<string>; aligned: Set<string> } {
+    const defined = new Map<string, number>();
     const thumb = new Set<string>();
+    const aligned = new Set<string>();
     let pending: string[] = [];
-    for (const info of infos) {
+    let atAlignedAddress = false;
+    infos.forEach((info, line) => {
         if (info.kind === "blank") {
-            continue;
+            return;
         }
         const [first, target] = info.tokens;
-        if (info.kind === "code" && first.text.toLowerCase() === "#org" && target?.text.startsWith("@")) {
-            defined.add(target.text.slice(1));
-            pending.push(target.text.slice(1));
-            continue;
+        const name = info.kind === "code" ? first.text.toLowerCase() : "";
+        if (name === "#org" && target?.text.startsWith("@")) {
+            const label = target.text.slice(1);
+            if (!defined.has(label)) {
+                defined.set(label, line);
+            }
+            pending.push(label);
+            if (atAlignedAddress) {
+                aligned.add(label);
+            }
+            return;
         }
         if (info.kind === "blockStart" && info.block === "thumb") {
-            pending.forEach(name => thumb.add(name));
+            pending.forEach(label => thumb.add(label));
         }
         pending = [];
-    }
-    return { defined, thumb };
+        // 書き込み位置をアドレスで決める行。アドレスが 4 の倍数なら、直後のラベルは 4 バイト境界にある
+        if (name === "#org" || name === "#static") {
+            const value = target ? parseArgNumber(target.text) : null;
+            atAlignedAddress = typeof value === "bigint" && value % 4n === 0n;
+        } else {
+            atAlignedAddress = name === "#ramscript";
+        }
+    });
+    return { defined, thumb, aligned };
 }
 
 /** ラベルの係数の合計。0 ならラベル同士の差だけで、値は置かれる位置によらない */
@@ -1178,7 +1197,9 @@ function labelWeight(expr: ArgExpr): bigint {
  * - F (関数のアドレス) の式で、ラベルのアドレスが2つ以上あるものと、#Thumb の先のラベルに +1 を書いて偶数になるもの
  * - args 列を読めない命令と、同じ名前の行が複数ある命令 (commands.csv の誤り)
  * 情報として、F の引数にラベルを1つ書き、その先が #Thumb でないもの (+1 せずにそのままのアドレスになる) と、
- * F の式 (ラベル1つ ± 数値) で、先が #Thumb でないラベルの値が偶数になるもの (ARM として実行される) も出す。
+ * F の式 (ラベル1つ ± 数値) で、先が #Thumb でないラベルの値が偶数になるもの (ARM として実行される) と、
+ * F の引数で呼ぶ #Thumb の先でないラベルを前で定義していて、4 バイト境界にあると分からないもの (コンパイラが揃えられず、
+ * 境界になければエラーになる) も出す。
  * 対象は # で始まらない命令だけ (#Org などはコンパイラが別に扱う。ただし同じ名前の行は # の命令も調べる)。
  * ラベル名の書き方と未定義のラベルは checkLabels が調べる
  */
@@ -1197,7 +1218,7 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
     const problems: Problem[] = [];
     let ramScript = false;
     let hasVirtualBase = false;
-    const { defined, thumb } = functionLabels(infos);
+    const { defined, thumb, aligned } = functionLabels(infos);
 
     infos.forEach((info, line) => {
         if (info.kind !== "code") {
@@ -1212,6 +1233,18 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
         const error = (token: Token, message: string, last: Token = token) => problems.push({
             line, start: token.start, end: last.start + last.text.length, severity: "error", message,
         });
+        const information = (token: Token, message: string) => problems.push({
+            line, start: token.start, end: token.start + token.text.length, severity: "information", message,
+        });
+        // F 引数で呼ぶ、#Thumb の先でないラベル (target) を前で定義していて、4 バイト境界にあると分からないなら知らせる。
+        // コンパイラは、後ろで定義するラベルは 00 を入れて揃えるが、前で定義したラベルは揃えられずエラーにする
+        const noteBackward = (token: Token, target: string) => {
+            const definedAt = defined.get(target);
+            if (definedAt !== undefined && definedAt < line && !thumb.has(target) && !aligned.has(target)) {
+                information(token, `@${target} は呼ぶ行より前で定義しているため、4バイト境界にないとコンパイルエラーになります ` +
+                    `(#Thumb で書くか、#Org @${target} を呼ぶ行より後ろに置くと自動で揃います)`);
+            }
+        };
         // 同じ名前の行が複数ある命令は、使った行でコンパイラが止まる (# の命令も同じ)
         if (duplicates.has(name)) {
             error(first, `commands.csv に ${def!.name} の行が複数あるため、コンパイルできません`);
@@ -1279,13 +1312,13 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
                             if (expr.value % 2n !== 0n) {
                                 error(token, THUMB_EVEN_MESSAGE);
                             }
-                        } else if (defined.has(target) && expr.value % 2n === 0n) {
+                        } else if (defined.has(target)) {
                             // #Thumb の先でないラベルは揃えた位置 (偶数) にそのまま置かれるので、数値が偶数なら ARM になる
-                            problems.push({
-                                line, start: token.start, end: token.start + token.text.length, severity: "information",
-                                message: `式の値が偶数になるため、ARM として実行されます (@${target} の先は #Thumb ではないため、` +
-                                    "+1 しません。Thumb の関数なら #Thumb で書くか、+1 を書きます)",
-                            });
+                            if (expr.value % 2n === 0n) {
+                                information(token, `式の値が偶数になるため、ARM として実行されます (@${target} の先は ` +
+                                    "#Thumb ではないため、+1 しません。Thumb の関数なら #Thumb で書くか、+1 を書きます)");
+                            }
+                            noteBackward(token, target);
                         }
                     }
                     return;
@@ -1295,6 +1328,12 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
                     const shown = expr.value < 0n ? `-0x${(-expr.value).toString(16).toUpperCase()}`
                         : `0x${expr.value.toString(16).toUpperCase()}`;
                     error(token, `式の値 ${shown} は、${size} バイトの引数の範囲 (0〜0x${max.toString(16).toUpperCase()}) の外です`);
+                } else if (type === "F") {
+                    // ラベル同士の差の式は、足しているラベル (係数 +1) が1つならそれを呼ぶ (コンパイラと同じ)
+                    const added = [...expr.labels].filter(([, coef]) => coef === 1n).map(([name]) => name);
+                    if (added.length === 1) {
+                        noteBackward(token, added[0]);
+                    }
                 }
                 return;
             }
@@ -1307,11 +1346,9 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
                 } else if (type === "V" && !hasVirtualBase) {
                     error(token, "仮想アドレスのラベルを使う前に、SetVirtualAddress で基準を決めてください");
                 } else if (type === "F" && defined.has(token.text.slice(1)) && !thumb.has(token.text.slice(1))) {
-                    problems.push({
-                        line, start: token.start, end: token.start + token.text.length, severity: "information",
-                        message: `${token.text} の先は #Thumb ではないため、+1 せずにそのままのアドレスにします ` +
-                            `(Thumb の関数なら #Thumb で書くか、(${token.text} + 1) と書きます)`,
-                    });
+                    information(token, `${token.text} の先は #Thumb ではないため、+1 せずにそのままのアドレスにします ` +
+                        `(Thumb の関数なら #Thumb で書くか、(${token.text} + 1) と書きます)`);
+                    noteBackward(token, token.text.slice(1));
                 }
                 return;
             }

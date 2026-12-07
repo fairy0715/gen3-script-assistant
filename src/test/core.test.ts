@@ -298,10 +298,10 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
     test('式: 正しく書いたものは何も出さない', () => {
         assert.deepStrictEqual(check([
             "Wait (2 * (3 + 4) - 1)", "Wait 2*3+0x10", "Wait (10 + -2)", "Goto (@x + 4)", "#Org @x",
-            "Wait (@b - @x)", "Wait (2 * @b - @x * 2)", "#Org @b", "CallAsm (@x + 1)", "CallAsm (@x + 3)",
+            "Wait (@b - @x)", "Wait (2 * @b - @x * 2)", "#Org @b", "CallAsm (@y + 1)", "CallAsm (@y + 3)",
             "CallAsm (0x08001000 + 1)", "GotoStd (0xFF)",
             "SetVirtualAddress (0x02000061 + @b - @x)", "VirtualGoto (@b - @x)", "VirtualGoto @x",
-            "Pair 1 (2 + 3) (4)",
+            "Pair 1 (2 + 3) (4)", "#Org @y",
         ]), []);
     });
 
@@ -360,11 +360,40 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
             // 式でも、先が #Thumb でなく値が偶数なら知らせる (+1 を書いた奇数は知らせない)
             "CallAsm (@r)", "CallAsm (@r + 4)", "CallAsm (@f + 2)", "CallAsm (@none)",
         ]), cmds);
+        // 14・15 行目は後方参照なので、4バイト境界の情報も別に出る
         assert.deepStrictEqual(problems.map(p => [p.severity, p.line, p.start, p.end, p.message]), [
             ["information", 0, 8, 10, info("r")],
             ["information", 14, 8, 12, even],
+            ["information", 14, 8, 12, backward("r")],
             ["information", 15, 8, 16, even],
+            ["information", 15, 8, 16, backward("r")],
         ]);
+    });
+
+    const backward = (name: string) => `@${name} は呼ぶ行より前で定義しているため、4バイト境界にないとコンパイルエラーになります ` +
+        `(#Thumb で書くか、#Org @${name} を呼ぶ行より後ろに置くと自動で揃います)`;
+
+    test('F のラベルを前で定義していて、4バイト境界にあると分からなければ、別の情報で知らせる', () => {
+        const problems = checkArgs(parseLines([
+            "#Org @r", "#Raw 7047", "#Org @t", "#Thumb", "bx lr", "#EndThumb", "#Org @n", "#Thumb NoAlign", "bx lr", "#EndThumb",
+            "#Org 0x08000100", "// メモ", "#Org @a", "#Raw 7047", "#Org 0x08000102", "#Org @u", "#Raw 7047",
+            "CallAsm (@r + 1)",                     // 17: 境界の情報だけ (+1 を書いた奇数)
+            "CallAsm @t", "CallAsm @n",             // 18・19: #Thumb・#Thumb NoAlign の先は出さない
+            "CallAsm @a",                           // 20: 4 の倍数のアドレスの直後は、+1 しない情報だけ
+            "CallAsm (@u + 1)",                     // 21: 4 の倍数でないアドレスの直後は出す
+            "CallAsm (0x02028B2C + @r - @t + 1)",   // 22: 差の式は足しているラベル (@r)
+            "CallAsm @later", "#Org @later", "#Raw 7047",   // 23: 後ろで定義するラベルは出さない
+        ]), cmds);
+        assert.deepStrictEqual(problems.map(p => [p.severity, p.line, p.message]), [
+            ["information", 17, backward("r")],
+            ["information", 20, "@a の先は #Thumb ではないため、+1 せずにそのままのアドレスにします (Thumb の関数なら #Thumb で書くか、(@a + 1) と書きます)"],
+            ["information", 21, backward("u")],
+            ["information", 22, backward("r")],
+            ["information", 23, "@later の先は #Thumb ではないため、+1 せずにそのままのアドレスにします (Thumb の関数なら #Thumb で書くか、(@later + 1) と書きます)"],
+        ]);
+        // #RamScript の先頭の直後は 4 バイト境界にある
+        assert.deepStrictEqual(checkArgs(parseLines(["#RamScript", "#Org @r", "#Raw 7047", "#Org @m",
+            "CallAsm (0x02028B2C + @r - @m + 1)"]), cmds), []);
     });
 
     test('式: #RamScript ではラベル同士の差だけ使える', () => {
@@ -372,6 +401,7 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
             "#RamScript", "#Org @main", "SetVirtualAddress (0x02000061 + @resume - @main)", "#Org @resume",
             "CallAsm (0x02028B2C + @resume - @main + 1)", "Goto (@main + 4)", "CallAsm (@main + 1)",
         ]).map(p => [p[0], p[3]]), [
+            [4, backward("resume")],
             [5, "#RamScript では、式に書けるのはラベル同士の差 (@a - @b) だけです (置かれる位置が決まらないため)"],
             [6, "#RamScript では、式に書けるのはラベル同士の差 (@a - @b) だけです (置かれる位置が決まらないため)"],
         ]);
