@@ -1177,7 +1177,8 @@ function labelWeight(expr: ArgExpr): bigint {
  *   (ラベル同士の差でない式は A・F だけで、#RamScript では使えない)、ラベルを含まない式の値の範囲
  * - F (関数のアドレス) の式で、ラベルのアドレスが2つ以上あるものと、#Thumb の先のラベルに +1 を書いて偶数になるもの
  * - args 列を読めない命令と、同じ名前の行が複数ある命令 (commands.csv の誤り)
- * 情報として、F の引数にラベルを1つ書き、その先が #Thumb でないもの (+1 せずにそのままのアドレスになる) も出す。
+ * 情報として、F の引数にラベルを1つ書き、その先が #Thumb でないもの (+1 せずにそのままのアドレスになる) と、
+ * F の式 (ラベル1つ ± 数値) で、先が #Thumb でないラベルの値が偶数になるもの (ARM として実行される) も出す。
  * 対象は # で始まらない命令だけ (#Org などはコンパイラが別に扱う。ただし同じ名前の行は # の命令も調べる)。
  * ラベル名の書き方と未定義のラベルは checkLabels が調べる
  */
@@ -1271,10 +1272,20 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
                     } else if (type === "F") {
                         // F: ラベル1つ ± 数値の形だけ。#Thumb の先のラベルは 4 バイト境界に揃えて +1 するので、
                         // 数値が奇数なら偶数になる
+                        const target = [...expr.labels.keys()][0];
                         if (labelWeight(expr) !== 1n || expr.labels.size !== 1) {
                             error(token, "関数のアドレスの式に書けるラベルは1つだけです (例: (@f + 4))");
-                        } else if (thumb.has([...expr.labels.keys()][0]) && expr.value % 2n !== 0n) {
-                            error(token, THUMB_EVEN_MESSAGE);
+                        } else if (thumb.has(target)) {
+                            if (expr.value % 2n !== 0n) {
+                                error(token, THUMB_EVEN_MESSAGE);
+                            }
+                        } else if (defined.has(target) && expr.value % 2n === 0n) {
+                            // #Thumb の先でないラベルは揃えた位置 (偶数) にそのまま置かれるので、数値が偶数なら ARM になる
+                            problems.push({
+                                line, start: token.start, end: token.start + token.text.length, severity: "information",
+                                message: `式の値が偶数になるため、ARM として実行されます (@${target} の先は #Thumb ではないため、` +
+                                    "+1 しません。Thumb の関数なら #Thumb で書くか、+1 を書きます)",
+                            });
                         }
                     }
                     return;

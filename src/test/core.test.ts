@@ -298,7 +298,7 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
     test('式: 正しく書いたものは何も出さない', () => {
         assert.deepStrictEqual(check([
             "Wait (2 * (3 + 4) - 1)", "Wait 2*3+0x10", "Wait (10 + -2)", "Goto (@x + 4)", "#Org @x",
-            "Wait (@b - @x)", "Wait (2 * @b - @x * 2)", "#Org @b", "CallAsm (@x + 2)", "CallAsm (@x)",
+            "Wait (@b - @x)", "Wait (2 * @b - @x * 2)", "#Org @b", "CallAsm (@x + 1)", "CallAsm (@x + 3)",
             "CallAsm (0x08001000 + 1)", "GotoStd (0xFF)",
             "SetVirtualAddress (0x02000061 + @b - @x)", "VirtualGoto (@b - @x)", "VirtualGoto @x",
             "Pair 1 (2 + 3) (4)",
@@ -350,14 +350,21 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
     test('F のラベルの先が #Thumb でなければ、+1 しないことを情報で知らせる', () => {
         const info = (name: string) => `@${name} の先は #Thumb ではないため、+1 せずにそのままのアドレスにします ` +
             `(Thumb の関数なら #Thumb で書くか、(@${name} + 1) と書きます)`;
+        const even = "式の値が偶数になるため、ARM として実行されます (@r の先は #Thumb ではないため、" +
+            "+1 しません。Thumb の関数なら #Thumb で書くか、+1 を書きます)";
         const problems = checkArgs(parseLines([
             "CallAsm @r", "CallAsm @f", "CallAsm @g", "CallAsm @none", "CallAsm (@r + 1)",
             "#Org @r", "#Raw 7047",
             // 空行・コメントの行と、続けて書いた #Org は飛ばして #Thumb を探す
             "#Org @f", "", "// メモ", "#Org @g", "#Thumb", "bx lr", "#EndThumb",
+            // 式でも、先が #Thumb でなく値が偶数なら知らせる (+1 を書いた奇数は知らせない)
+            "CallAsm (@r)", "CallAsm (@r + 4)", "CallAsm (@f + 2)", "CallAsm (@none)",
         ]), cmds);
-        assert.deepStrictEqual(problems.map(p => [p.severity, p.line, p.start, p.end, p.message]),
-            [["information", 0, 8, 10, info("r")]]);
+        assert.deepStrictEqual(problems.map(p => [p.severity, p.line, p.start, p.end, p.message]), [
+            ["information", 0, 8, 10, info("r")],
+            ["information", 14, 8, 12, even],
+            ["information", 15, 8, 16, even],
+        ]);
     });
 
     test('式: #RamScript ではラベル同士の差だけ使える', () => {
