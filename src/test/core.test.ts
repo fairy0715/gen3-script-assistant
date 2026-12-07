@@ -175,8 +175,16 @@ suite('checkLabels (2-3: ラベルの診断)', () => {
     });
 
     test('英数字と _ 以外・数字から始まるラベル名は error', () => {
-        assert.deepStrictEqual(labels(["#Org @ラベル", "Goto @1a", "Goto @a-b"]).map(p => [p.severity, p.line]),
+        assert.deepStrictEqual(labels(["#Org @ラベル", "Goto @1a", "Goto @a.b"]).map(p => [p.severity, p.line]),
             [["error", 0], ["error", 1], ["error", 2]]);
+    });
+
+    test('式の中のラベルも参照として調べる (範囲は @ から名前の終わりまで)', () => {
+        assert.deepStrictEqual(labels(["#Org @a", "Wait (@b - @a)", "#Org @b"]), []);
+        assert.deepStrictEqual(labels(["Wait (@a - @x)", "#Org @a"]).map(p => [p.severity, p.line, p.start, p.end]),
+            [["error", 0, 11, 13]]);
+        assert.deepStrictEqual(labels(["Goto (@1a+4)", "Goto @a-@b", "#Org @a", "#Org @b"])
+            .map(p => [p.severity, p.line, p.start, p.end]), [["error", 0, 6, 9]]);
     });
 
     test('#Thumb の @ コメントと #Text の @ はラベルとして扱わない', () => {
@@ -268,7 +276,7 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
             "この引数にはラベルを書けません (数値で書きます)",
             "数値 (10進か 0x で始まる16進) で書いてください",
             "数値 (10進か 0x で始まる16進) かラベル (@名前) で書いてください",
-            "数値 (10進か 0x で始まる16進) で書いてください",
+            "式の値 -0x1 は、2 バイトの引数の範囲 (0〜0xFFFF) の外です",     // -1 は式 (コンパイラと同じ)
             "値が大きすぎます (2 バイトの引数は 0〜0xFFFF です)",
             "値が大きすぎます (1 バイトの引数は 0〜0xFF です)",
             "この引数にはラベルを書けません (数値で書きます)",
@@ -278,6 +286,60 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
     test('#RamScript では A・T のラベルはエラー (V はよい)', () => {
         assert.deepStrictEqual(check(["#RamScript", "SetVirtualAddress 0x02000061", "Goto @a", "CallAsm @a",
             "VirtualGoto @a", "Goto 0x08000000"]).map(p => p[0]), [2, 3]);
+    });
+
+    test('式: 引数は ( ) の中の空白では区切らない', () => {
+        assert.deepStrictEqual(parseLines(["Wait (1 + (2)) 3 // c"])[0].tokens,
+            [{ text: "Wait", start: 0 }, { text: "(1 + (2))", start: 5 }, { text: "3", start: 15 }]);
+        // # の命令は区切り方を変えない (コンパイラと同じ)
+        assert.deepStrictEqual(parseLines(["#Org (@a b)"])[0].tokens.map(t => t.text), ["#Org", "(@a", "b)"]);
+    });
+
+    test('式: 正しく書いたものは何も出さない', () => {
+        assert.deepStrictEqual(check([
+            "Wait (2 * (3 + 4) - 1)", "Wait 2*3+0x10", "Wait (10 + -2)", "Goto (@x + 4)", "#Org @x",
+            "Wait (@b - @x)", "Wait (2 * @b - @x * 2)", "#Org @b", "CallAsm (@x + 1)", "GotoStd (0xFF)",
+            "SetVirtualAddress (0x02000061 + @b - @x)", "VirtualGoto (@b - @x)", "VirtualGoto @x",
+            "Pair 1 (2 + 3) (4)",
+        ]), []);
+    });
+
+    test('式: 書き方の誤り', () => {
+        assert.deepStrictEqual(check([
+            "Wait (2 * )", "Wait (2 +)", "Wait 2*3)", "Wait (0xZZ + 1)", "Goto (@a * @a)", "Wait ((1)",
+            "Pair 1 (2 + 3", "#Org @a",
+        ]), [
+            [0, 5, 11, "式を読めません: ) の前に値がありません"],
+            [1, 5, 10, "式を読めません: ) の前に値がありません"],
+            [2, 5, 9, "式を読めません: ) は余分です"],
+            [3, 5, 15, "式を読めません: 数値 0xZZ の書き方が誤っています (10進か 0x で始まる16進で書きます)"],
+            [4, 5, 14, "式を読めません: ラベル同士は掛け算できません"],
+            [5, 5, 9, "( が閉じていません (空白を含む式は ( ) で囲みます)"],
+            [6, 7, 13, "( が閉じていません (空白を含む式は ( ) で囲みます)"],
+        ]);
+    });
+
+    test('式: ラベルの使い方と値の範囲', () => {
+        assert.deepStrictEqual(check([
+            "Wait (@a + 1)", "SetVirtualAddress (@a)", "VirtualGoto (@a + 1)", "Wait (1 - 2)", "GotoStd (0xFF + 1)",
+            "Wait (@a - @a - 1)", "#Org @a",
+        ]), [
+            [0, 5, 13, "この引数にはラベルのアドレスを書けません。式に書けるのは、ラベル同士の差 (@a - @b) だけです"],
+            [1, 18, 22, "この引数にはラベルのアドレスを書けません。式に書けるのは、ラベル同士の差 (@a - @b) だけです"],
+            [2, 12, 20, "仮想アドレスの引数の式に書けるのは、ラベル同士の差 (@a - @b) だけです。ラベルの仮想アドレスは、ラベル1つで書きます"],
+            [3, 5, 12, "式の値 -0x1 は、2 バイトの引数の範囲 (0〜0xFFFF) の外です"],
+            [4, 8, 18, "式の値 0x100 は、1 バイトの引数の範囲 (0〜0xFF) の外です"],
+        ]);
+    });
+
+    test('式: #RamScript ではラベル同士の差だけ使える', () => {
+        assert.deepStrictEqual(check([
+            "#RamScript", "#Org @main", "SetVirtualAddress (0x02000061 + @resume - @main)", "#Org @resume",
+            "CallAsm (0x02028B2C + @resume - @main + 1)", "Goto (@main + 4)", "CallAsm (@main + 1)",
+        ]).map(p => [p[0], p[3]]), [
+            [5, "#RamScript では、式に書けるのはラベル同士の差 (@a - @b) だけです (置かれる位置が決まらないため)"],
+            [6, "#RamScript では、式に書けるのはラベル同士の差 (@a - @b) だけです (置かれる位置が決まらないため)"],
+        ]);
     });
 
     test('V のラベルは、B を持つ命令 (SetVirtualAddress) より後でだけ使える', () => {

@@ -524,6 +524,32 @@ export function tokenize(code: string): Token[] {
     return tokens;
 }
 
+/** 命令の引数のトークン (コンパイラの split_args と同じ)。code の from 列から読み、( ) の中の空白では区切らない */
+function tokenizeArgs(code: string, from: number): Token[] {
+    const tokens: Token[] = [];
+    let start = -1;
+    let depth = 0;
+    for (let i = from; i <= code.length; i++) {
+        const ch = code[i];
+        if (i === code.length || (depth === 0 && /\s/.test(ch))) {
+            if (start !== -1) {
+                tokens.push({ text: code.slice(start, i), start });
+                start = -1;
+            }
+            continue;
+        }
+        if (start === -1) {
+            start = i;
+        }
+        if (ch === "(") {
+            depth++;
+        } else if (ch === ")" && depth > 0) {
+            depth--;
+        }
+    }
+    return tokens;
+}
+
 const BLOCK_ENDS: Record<BlockKind, string> = {
     text: "#endtext",
     braille: "#endbraille",
@@ -564,8 +590,12 @@ export function parseLines(lines: string[]): LineInfo[] {
             result.push({ kind: "blockStart", block, tokens });
         } else if (tokens.length === 0) {
             result.push({ kind: "blank", block: null, tokens });
-        } else {
+        } else if (first.startsWith("#")) {
             result.push({ kind: "code", block: null, tokens });
+        } else {
+            // 命令の引数は、( ) で囲んだ式の中の空白では区切らない (コンパイラと同じ)
+            const code = stripComment(raw);
+            result.push({ kind: "code", block: null, tokens: [tokens[0], ...tokenizeArgs(code, tokens[0].start + tokens[0].text.length)] });
         }
     }
     return result;
@@ -803,8 +833,22 @@ export function checkLabels(infos: LineInfo[]): Problem[] {
             return;
         }
         const isOrg = info.tokens[0].text.toLowerCase() === "#org";
+        const isDirective = info.tokens[0].text.startsWith("#");
 
         info.tokens.forEach((token, index) => {
+            // 命令の引数の式の中のラベル (@ から、記号・空白・次の @ の前まで)
+            if (index > 0 && !isDirective && isExpression(token.text)) {
+                for (const match of token.text.matchAll(/@[^\s+\-*()@]*/g)) {
+                    const start = token.start + match.index!;
+                    const use = { name: match[0].slice(1), line, start, end: start + match[0].length };
+                    if (LABEL_NAME.test(use.name)) {
+                        refs.push(use);
+                    } else {
+                        badName(use);
+                    }
+                }
+                return;
+            }
             if (index === 0 || !token.text.startsWith("@")) {
                 return;
             }
@@ -951,6 +995,148 @@ function parseArgNumber(text: string): bigint | null | undefined {
     return /^[0-9]+$/.test(ascii) ? BigInt(ascii) : undefined;
 }
 
+/** 引数を式として読む目印になる文字 (コンパイラの EXPR_CHARS と同じ)。これを含まない引数は、数値かラベル1つ */
+const EXPR_CHARS = "+-*()";
+
+/** 引数が式か ((0x02000061 + @resume - @main)、2*3 など) */
+export function isExpression(text: string): boolean {
+    return [...text].some(ch => EXPR_CHARS.includes(ch));
+}
+
+/** 引数の式。値 = value + Σ (係数 × ラベルのアドレス)。labels はラベル名 → 係数 */
+export interface ArgExpr {
+    value: bigint;
+    labels: Map<string, bigint>;
+}
+
+/**
+ * 引数の式を読む (コンパイラの parse_arg_expr と同じ規則)。誤りは理由の文字列。
+ * 値を求められない数字 (parseArgNumber が undefined) を含むときは undefined (調べない)。
+ * ラベル名の書き方は checkLabels が調べるので、ここでは @ の後ろを名前として読むだけ
+ */
+export function parseArgExpr(text: string): ArgExpr | string | undefined {
+    const items: string[] = [];
+    let i = 0;
+    while (i < text.length) {
+        const ch = text[i];
+        if (/\s/.test(ch)) {
+            i++;
+        } else if (EXPR_CHARS.includes(ch)) {
+            items.push(ch);
+            i++;
+        } else {
+            let j = i + 1;
+            while (j < text.length && !/\s/.test(text[j]) && !EXPR_CHARS.includes(text[j]) && text[j] !== "@") {
+                j++;
+            }
+            items.push(text.slice(i, j));
+            i = j;
+        }
+    }
+
+    class ExprError {
+        constructor(readonly reason: string | undefined) {}
+    }
+    let pos = 0;
+    const combine = (a: ArgExpr, b: ArgExpr, sign: bigint): ArgExpr => {
+        const labels = new Map(a.labels);
+        for (const [name, coef] of b.labels) {
+            labels.set(name, (labels.get(name) ?? 0n) + sign * coef);
+        }
+        return { value: a.value + sign * b.value, labels };
+    };
+    const primary = (): ArgExpr => {
+        const item = items[pos];
+        if (item === undefined || item === ")" || item === "*") {
+            throw new ExprError(item === undefined ? "値がありません" : `${item} の前に値がありません`);
+        }
+        pos++;
+        if (item === "+" || item === "-") {
+            const operand = primary();
+            return item === "+" ? operand : combine({ value: 0n, labels: new Map() }, operand, -1n);
+        }
+        if (item === "(") {
+            const inner = sum();
+            if (items[pos] !== ")") {
+                throw new ExprError(") がありません");
+            }
+            pos++;
+            return inner;
+        }
+        if (item.startsWith("@")) {
+            return { value: 0n, labels: new Map([[item.slice(1), 1n]]) };
+        }
+        const value = parseArgNumber(item);
+        if (value === null) {
+            throw new ExprError(`数値 ${item} の書き方が誤っています (10進か 0x で始まる16進で書きます)`);
+        }
+        if (value === undefined) {
+            throw new ExprError(undefined);
+        }
+        return { value, labels: new Map() };
+    };
+    const product = (): ArgExpr => {
+        let result = primary();
+        while (items[pos] === "*") {
+            pos++;
+            const right = primary();
+            if (result.labels.size > 0 && right.labels.size > 0) {
+                throw new ExprError("ラベル同士は掛け算できません");
+            }
+            const [factor, other] = result.labels.size > 0 ? [right.value, result] : [result.value, right];
+            result = {
+                value: other.value * factor,
+                labels: new Map([...other.labels].map(([name, coef]) => [name, coef * factor])),
+            };
+        }
+        return result;
+    };
+    const sum = (): ArgExpr => {
+        let result = product();
+        while (items[pos] === "+" || items[pos] === "-") {
+            const sign = items[pos] === "+" ? 1n : -1n;
+            pos++;
+            result = combine(result, product(), sign);
+        }
+        return result;
+    };
+
+    try {
+        const result = sum();
+        if (pos < items.length) {
+            return `${items[pos]} は余分です`;
+        }
+        return result;
+    } catch (e) {
+        if (e instanceof ExprError) {
+            return e.reason;
+        }
+        throw e;
+    }
+}
+
+/** 文字列の最後で閉じていない ( の数 */
+function parenDepth(text: string): number {
+    let depth = 0;
+    for (const ch of text) {
+        if (ch === "(") {
+            depth++;
+        } else if (ch === ")" && depth > 0) {
+            depth--;
+        }
+    }
+    return depth;
+}
+
+/** ラベルの係数の合計。0 ならラベル同士の差だけで、値は置かれる位置によらない */
+function labelWeight(expr: ArgExpr): bigint {
+    let weight = 0n;
+    for (const coef of expr.labels.values()) {
+        weight += coef;
+    }
+    return weight;
+}
+
 /**
  * 命令の引数を、commands.csv の args 列の型で調べる。どれもコンパイラがエラーで止まるもの:
  * - 引数の数が合わない (Not enough arguments / Too many arguments)
@@ -958,6 +1144,8 @@ function parseArgNumber(text: string): bigint | null | undefined {
  * - #RamScript での、ラベルの絶対アドレス (A・T)
  * - 仮想アドレスの基準 (B を持つ命令。SetVirtualAddress) より前の、仮想アドレス (V) のラベル
  * - 数値の書き方の誤りと、引数の大きさに収まらない値
+ * - 式 ((0x02000061 + @resume - @main) など) の書き方の誤り・閉じていない ( 、ラベルの使い方の誤り
+ *   (ラベル同士の差でない式は A・T だけで、#RamScript では使えない)、ラベルを含まない式の値の範囲
  * - args 列を読めない命令と、同じ名前の行が複数ある命令 (commands.csv の誤り)
  * 対象は # で始まらない命令だけ (#Org などはコンパイラが別に扱う。ただし同じ名前の行は # の命令も調べる)。
  * ラベル名の書き方と未定義のラベルは checkLabels が調べる
@@ -1006,6 +1194,13 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
             return;
         }
 
+        // 閉じていない ( は、引数の区切りが分からないのでほかは調べない (コンパイラもここで止まる)
+        const last = args[args.length - 1];
+        if (last && parenDepth(last.text) > 0) {
+            error(last, "( が閉じていません (空白を含む式は ( ) で囲みます)");
+            return;
+        }
+
         const assigned = assignArgTypes(items, args.length);
         if (assigned.error) {
             const message = `${def!.name} の引数は ${argCountText(items)}です (${args.length} 個書かれています)`;
@@ -1021,6 +1216,36 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
             // 値が誤っていても基準は書いてあるので、後ろの V のラベルにはエラーを重ねない
             if (type === "B") {
                 hasVirtualBase = true;
+            }
+            const size = type === "1" || type === "2" ? Number(type) : 4;
+            const max = (1n << BigInt(8 * size)) - 1n;
+            if (isExpression(token.text)) {
+                const expr = parseArgExpr(token.text);
+                if (typeof expr === "string") {
+                    error(token, `式を読めません: ${expr}`);
+                    return;
+                }
+                if (expr === undefined) {
+                    return;
+                }
+                if (labelWeight(expr) !== 0n) {
+                    if (type === "V") {
+                        error(token, "仮想アドレスの引数の式に書けるのは、ラベル同士の差 (@a - @b) だけです。" +
+                            "ラベルの仮想アドレスは、ラベル1つで書きます");
+                    } else if (!LABEL_ARG_TYPES.includes(type)) {
+                        error(token, "この引数にはラベルのアドレスを書けません。式に書けるのは、ラベル同士の差 (@a - @b) だけです");
+                    } else if (ramScript) {
+                        error(token, "#RamScript では、式に書けるのはラベル同士の差 (@a - @b) だけです (置かれる位置が決まらないため)");
+                    }
+                    return;
+                }
+                // ラベルを含む式の値は、ラベルの位置が決まるコンパイル時に調べる
+                if (expr.labels.size === 0 && (expr.value < 0n || expr.value > max)) {
+                    const shown = expr.value < 0n ? `-0x${(-expr.value).toString(16).toUpperCase()}`
+                        : `0x${expr.value.toString(16).toUpperCase()}`;
+                    error(token, `式の値 ${shown} は、${size} バイトの引数の範囲 (0〜0x${max.toString(16).toUpperCase()}) の外です`);
+                }
+                return;
             }
             if (token.text.startsWith("@")) {
                 if (!LABEL_ARG_TYPES.includes(type)) {
@@ -1040,8 +1265,6 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
                     : "数値 (10進か 0x で始まる16進) で書いてください");
                 return;
             }
-            const size = type === "1" || type === "2" ? Number(type) : 4;
-            const max = (1n << BigInt(8 * size)) - 1n;
             if (value !== undefined && value > max) {
                 error(token, `値が大きすぎます (${size} バイトの引数は 0〜0x${max.toString(16).toUpperCase()} です)`);
             }
