@@ -3,11 +3,21 @@
 
 import * as vscode from 'vscode';
 import { CommandStore } from './commandStore';
-import { completionPlace, tableEntryAt, hoverToMarkdown } from './core';
+import { completionPlace, tableEntryAt, hoverToMarkdown, labelHoverAt, LabelHover } from './core';
 import { documentLines } from './documentLines';
 
+/** ラベルのホバー: 定義した行の番号と、その後の中身 (#Text の本文など。書いたまま) */
+function labelHoverMarkdown(hover: LabelHover): vscode.MarkdownString {
+    const md = new vscode.MarkdownString();
+    md.appendMarkdown(`**@${hover.name}** (${hover.line + 1} 行目)`);
+    if (hover.lines.length > 0) {
+        md.appendCodeblock(hover.lines.join("\n") + (hover.truncated ? "\n…" : ""), "gen3script");
+    }
+    return md;
+}
+
 // ===============================
-// ホバー (commands.csv の説明と、文字表・点字表の説明)
+// ホバー (commands.csv の説明、文字表・点字表の説明、ラベルの先の中身)
 // ===============================
 export function registerHoverProvider(context: vscode.ExtensionContext, store: CommandStore) {
     context.subscriptions.push(
@@ -31,6 +41,12 @@ export function registerHoverProvider(context: vscode.ExtensionContext, store: C
                         return new vscode.Hover(md);
                     }
                     return;
+                }
+
+                // 引数のラベル (式の中のラベルも) なら、定義とその後の中身
+                const label = labelHoverAt(documentLines(document), position.line, position.character);
+                if (label) {
+                    return new vscode.Hover(labelHoverMarkdown(label));
                 }
 
                 const regex = /[^\s]+/g;

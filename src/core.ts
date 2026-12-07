@@ -805,6 +805,118 @@ export function checkBlocks(infos: LineInfo[]): Problem[] {
     return problems;
 }
 
+/** 行の中のラベル。definition は #Org @name の定義 (それ以外は参照) */
+interface LabelToken extends LabelUse {
+    definition: boolean;
+}
+
+/**
+ * ブロック外の命令の行にあるラベル (名前が正しいかは調べない)。
+ * 引数の @name と、命令の引数の式の中のラベル (@ から、記号・空白・次の @ の前まで)。#Org @name は定義
+ */
+function labelTokens(info: LineInfo, line: number): LabelToken[] {
+    if (info.kind !== "code") {
+        return [];
+    }
+    const isOrg = info.tokens[0].text.toLowerCase() === "#org";
+    const isDirective = info.tokens[0].text.startsWith("#");
+    const result: LabelToken[] = [];
+    info.tokens.forEach((token, index) => {
+        if (index > 0 && !isDirective && isExpression(token.text)) {
+            for (const match of token.text.matchAll(/@[^\s+\-*()@]*/g)) {
+                const start = token.start + match.index!;
+                result.push({ name: match[0].slice(1), line, start, end: start + match[0].length, definition: false });
+            }
+            return;
+        }
+        if (index === 0 || !token.text.startsWith("@")) {
+            return;
+        }
+        result.push({
+            name: token.text.slice(1), line, start: token.start, end: token.start + token.text.length,
+            definition: isOrg && index === 1,
+        });
+    });
+    return result;
+}
+
+/** ラベルのホバー: ラベルの名前、定義した行 (0 始まり)、その後の中身 (書いたままの行) */
+export interface LabelHover {
+    name: string;
+    line: number;
+    lines: string[];
+    truncated: boolean;     // 上限で打ち切った
+}
+
+/** ラベルのホバーに出す行の上限 (ブロックは中身の行、スクリプトは命令の行) */
+const LABEL_HOVER_BLOCK_LINES = 10;
+const LABEL_HOVER_CODE_LINES = 5;
+
+/**
+ * line 行目の character の位置にあるラベルの参照 (引数の @name・式の中のラベル) の、定義と中身。
+ * 中身は #Org @name の次の行から (空行・コメントの行と、続けて書いた #Org @x は飛ばす):
+ * - #Text / #Braille / #Thumb なら、ブロックの開始から終了までの行
+ * - それ以外は、次の #Org・ブロックの前までの命令の行
+ * どちらも上限の行数まで。参照でない・定義がないなら null
+ */
+export function labelHoverAt(lines: string[], line: number, character: number): LabelHover | null {
+    const infos = parseLines(lines);
+    const use = labelTokens(infos[line], line)
+        .find(t => !t.definition && t.start <= character && character <= t.end && LABEL_NAME.test(t.name));
+    if (!use) {
+        return null;
+    }
+    const defLine = infos.findIndex((info, i) => labelTokens(info, i).some(t => t.definition && t.name === use.name));
+    if (defLine < 0) {
+        return null;
+    }
+
+    const body: string[] = [];
+    let truncated = false;
+    let inBlock = false;
+    let blockLines = 0;
+    for (let i = defLine + 1; i < infos.length; i++) {
+        const info = infos[i];
+        if (inBlock) {
+            if (info.kind === "blockEnd") {
+                body.push(lines[i].trimEnd());
+                break;
+            }
+            if (blockLines === LABEL_HOVER_BLOCK_LINES) {
+                truncated = true;
+                break;
+            }
+            body.push(lines[i].trimEnd());
+            blockLines++;
+            continue;
+        }
+        if (info.kind === "blank") {
+            continue;
+        }
+        const isOrg = info.kind === "code" && info.tokens[0].text.toLowerCase() === "#org";
+        if (body.length === 0) {
+            // 続けて書いた #Org @x は同じ位置のラベル
+            if (isOrg && info.tokens[1]?.text.startsWith("@")) {
+                continue;
+            }
+            if (info.kind === "blockStart") {
+                body.push(lines[i].trimEnd());
+                inBlock = true;
+                continue;
+            }
+        }
+        if (isOrg || info.kind !== "code") {
+            break;
+        }
+        if (body.length === LABEL_HOVER_CODE_LINES) {
+            truncated = true;
+            break;
+        }
+        body.push(lines[i].trimEnd());
+    }
+    return { name: use.name, line: defLine, lines: body, truncated };
+}
+
 /**
  * ラベルの定義 (#Org @name) と参照 (引数の @name) を調べる。
  * 対象はブロック外の命令の行だけ (#Text・#Braille の文字列や #Thumb の @ コメントは対象外)。
@@ -829,37 +941,14 @@ export function checkLabels(infos: LineInfo[]): Problem[] {
     };
 
     infos.forEach((info, line) => {
-        if (info.kind !== "code") {
-            return;
-        }
-        const isOrg = info.tokens[0].text.toLowerCase() === "#org";
-        const isDirective = info.tokens[0].text.startsWith("#");
-
-        info.tokens.forEach((token, index) => {
-            // 命令の引数の式の中のラベル (@ から、記号・空白・次の @ の前まで)
-            if (index > 0 && !isDirective && isExpression(token.text)) {
-                for (const match of token.text.matchAll(/@[^\s+\-*()@]*/g)) {
-                    const start = token.start + match.index!;
-                    const use = { name: match[0].slice(1), line, start, end: start + match[0].length };
-                    if (LABEL_NAME.test(use.name)) {
-                        refs.push(use);
-                    } else {
-                        badName(use);
-                    }
-                }
-                return;
-            }
-            if (index === 0 || !token.text.startsWith("@")) {
-                return;
-            }
-            const use = { name: token.text.slice(1), line, start: token.start, end: token.start + token.text.length };
+        for (const { definition, ...use } of labelTokens(info, line)) {
             if (!LABEL_NAME.test(use.name)) {
                 badName(use);
-                return;
+                continue;
             }
-            if (!(isOrg && index === 1)) {
+            if (!definition) {
                 refs.push(use);
-                return;
+                continue;
             }
             const first = defs.get(use.name);
             if (first) {
@@ -871,7 +960,7 @@ export function checkLabels(infos: LineInfo[]): Problem[] {
             } else {
                 defs.set(use.name, use);
             }
-        });
+        }
     });
 
     for (const ref of refs) {

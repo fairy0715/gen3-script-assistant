@@ -9,6 +9,7 @@ import {
     completionPlace, completionCommands, CommandDef, parseCharTableCsv, checkCharTableCsv, tableEntryAt, CharTables,
     checkDeprecated,
     checkArgs, parseArgsSpec, assignArgTypes, checkCommandsCsv, formatCsvProblem,
+    labelHoverAt,
 } from '../core';
 
 const COMMANDS = new Set(["#org", "#static", "#text", "#endtext", "#braille", "#endbraille",
@@ -142,6 +143,64 @@ suite('checkUnknownCommands (commands.csv にない命令)', () => {
 
     test('命令を読み込めていないとき (空) は何も出さない', () => {
         assert.deepStrictEqual(check(["FooBar 1"], new Set()), []);
+    });
+});
+
+suite('labelHoverAt (ラベルのホバー: 定義とその後の中身)', () => {
+    const doc = [
+        "#Static 0x08800000",             // 0
+        "MsgBox @msg 2",                  // 1
+        "CallAsm (@asm + 1)",             // 2
+        "Goto @main // c",                // 3
+        "Goto @none",                     // 4
+        "",
+        "#Org @main",                     // 6
+        "#Org @start",                    // 7  (続けて書いた #Org は飛ばす)
+        "// メモ",                        // 8
+        "Wait 1",                         // 9
+        "",
+        "End  ",                          // 11 (行末の空白は消す)
+        "#Org @msg",                      // 12
+        "#Text",
+        "こんにちは\\n[Player]さん",
+        "#EndText",
+        "#Org @asm",                      // 16
+        "#Raw 7047",
+        "#Thumb",
+        "bx lr",
+        "#EndThumb",
+    ];
+
+    test('#Text の本文 (書いたまま)', () => {
+        assert.deepStrictEqual(labelHoverAt(doc, 1, 8),
+            { name: "msg", line: 12, lines: ["#Text", "こんにちは\\n[Player]さん", "#EndText"], truncated: false });
+    });
+
+    test('スクリプトは次の #Org・ブロックの前までの命令の行 (空行・コメントの行は飛ばす)', () => {
+        assert.deepStrictEqual(labelHoverAt(doc, 3, 6),
+            { name: "main", line: 6, lines: ["Wait 1", "End"], truncated: false });
+        // #Raw も命令の行。後ろのブロックの前で止める
+        assert.deepStrictEqual(labelHoverAt(doc, 2, 10),
+            { name: "asm", line: 16, lines: ["#Raw 7047"], truncated: false });
+    });
+
+    test('ラベルの参照の上だけ (式の中も)。命令名・定義・未定義のラベルは null', () => {
+        assert.strictEqual(labelHoverAt(doc, 2, 9)!.name, "asm");     // @ の上
+        assert.strictEqual(labelHoverAt(doc, 2, 13)!.name, "asm");    // 名前の直後
+        assert.strictEqual(labelHoverAt(doc, 2, 16), null);           // + 1 の上
+        assert.strictEqual(labelHoverAt(doc, 1, 2), null);            // 命令名
+        assert.strictEqual(labelHoverAt(doc, 6, 7), null);            // 定義
+        assert.strictEqual(labelHoverAt(doc, 4, 7), null);            // 未定義
+        assert.strictEqual(labelHoverAt(doc, 3, 13), null);           // コメント
+    });
+
+    test('上限を超えたら打ち切る (ブロックは中身 10 行、スクリプトは 5 行)', () => {
+        const block = ["Goto @t", "#Org @t", "#Text", ...Array.from({ length: 12 }, (_, i) => `${i}`), "#EndText"];
+        assert.deepStrictEqual(labelHoverAt(block, 0, 6),
+            { name: "t", line: 1, lines: ["#Text", ...Array.from({ length: 10 }, (_, i) => `${i}`)], truncated: true });
+        const code = ["Goto @s", "#Org @s", ...Array.from({ length: 6 }, (_, i) => `Wait ${i}`)];
+        assert.deepStrictEqual(labelHoverAt(code, 0, 6),
+            { name: "s", line: 1, lines: Array.from({ length: 5 }, (_, i) => `Wait ${i}`), truncated: true });
     });
 });
 
