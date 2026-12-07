@@ -298,7 +298,8 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
     test('式: 正しく書いたものは何も出さない', () => {
         assert.deepStrictEqual(check([
             "Wait (2 * (3 + 4) - 1)", "Wait 2*3+0x10", "Wait (10 + -2)", "Goto (@x + 4)", "#Org @x",
-            "Wait (@b - @x)", "Wait (2 * @b - @x * 2)", "#Org @b", "CallAsm (@x + 1)", "GotoStd (0xFF)",
+            "Wait (@b - @x)", "Wait (2 * @b - @x * 2)", "#Org @b", "CallAsm (@x + 2)", "CallAsm (@x)",
+            "CallAsm (0x08001000 + 1)", "GotoStd (0xFF)",
             "SetVirtualAddress (0x02000061 + @b - @x)", "VirtualGoto (@b - @x)", "VirtualGoto @x",
             "Pair 1 (2 + 3) (4)",
         ]), []);
@@ -329,6 +330,20 @@ suite('checkArgs (命令の引数を commands.csv の args 列の型で調べる
             [2, 12, 20, "仮想アドレスの引数の式に書けるのは、ラベル同士の差 (@a - @b) だけです。ラベルの仮想アドレスは、ラベル1つで書きます"],
             [3, 5, 12, "式の値 -0x1 は、2 バイトの引数の範囲 (0〜0xFFFF) の外です"],
             [4, 8, 18, "式の値 0x100 は、1 バイトの引数の範囲 (0〜0xFF) の外です"],
+        ]);
+    });
+
+    test('式: T はラベル1つ ± 数値だけで、値が偶数ならエラー', () => {
+        const even = "式の値が偶数になります。Thumb の関数のアドレスは奇数にします (ラベルには自動で +1 します)";
+        const many = "Thumb の関数のアドレスの式に書けるラベルは1つだけです (例: (@f + 4))";
+        assert.deepStrictEqual(check([
+            "CallAsm (@f + 1)", "CallAsm (0x08001000 + 0x10)", "CallAsm (@f + @b - @a)", "CallAsm (2 * @f)",
+            "CallAsm (@b - @a)", "#Org @a", "#Org @b", "#Org @f",
+        ]).map(p => [p[0], p[3]]), [
+            [0, even],
+            [1, even],
+            [2, many],
+            [3, many],
         ]);
     });
 

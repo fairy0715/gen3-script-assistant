@@ -1128,6 +1128,8 @@ function parenDepth(text: string): number {
     return depth;
 }
 
+const THUMB_EVEN_MESSAGE = "式の値が偶数になります。Thumb の関数のアドレスは奇数にします (ラベルには自動で +1 します)";
+
 /** ラベルの係数の合計。0 ならラベル同士の差だけで、値は置かれる位置によらない */
 function labelWeight(expr: ArgExpr): bigint {
     let weight = 0n;
@@ -1236,6 +1238,13 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
                         error(token, "この引数にはラベルのアドレスを書けません。式に書けるのは、ラベル同士の差 (@a - @b) だけです");
                     } else if (ramScript) {
                         error(token, "#RamScript では、式に書けるのはラベル同士の差 (@a - @b) だけです (置かれる位置が決まらないため)");
+                    } else if (type === "T") {
+                        // T: ラベル1つ ± 数値の形だけ。ラベルは 4 バイト境界に揃えて +1 するので、数値が奇数なら偶数になる
+                        if (labelWeight(expr) !== 1n || expr.labels.size !== 1) {
+                            error(token, "Thumb の関数のアドレスの式に書けるラベルは1つだけです (例: (@f + 4))");
+                        } else if (expr.value % 2n !== 0n) {
+                            error(token, THUMB_EVEN_MESSAGE);
+                        }
                     }
                     return;
                 }
@@ -1244,6 +1253,8 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
                     const shown = expr.value < 0n ? `-0x${(-expr.value).toString(16).toUpperCase()}`
                         : `0x${expr.value.toString(16).toUpperCase()}`;
                     error(token, `式の値 ${shown} は、${size} バイトの引数の範囲 (0〜0x${max.toString(16).toUpperCase()}) の外です`);
+                } else if (type === "T" && expr.labels.size === 0 && expr.value % 2n === 0n) {
+                    error(token, THUMB_EVEN_MESSAGE);
                 }
                 return;
             }
