@@ -8,6 +8,7 @@ import { registerCompletionProvider } from './completion';
 import { registerHoverProvider } from './hover';
 import { registerSemanticTokensProvider } from './semanticTokens';
 import { registerBlockAutoClose } from './autoClose';
+import { registerNavigationProviders } from './navigation';
 
 // ===============================
 // activate
@@ -36,6 +37,7 @@ export async function activate(context: vscode.ExtensionContext) {
     registerHoverProvider(context, store);
     registerSemanticTokensProvider(context, store);
     registerBlockAutoClose(context);
+    registerNavigationProviders(context);
     registerConfigWatcher(context, store);
 
     // commands.csv と文字表・点字表を読み込む (未設定ならコンパイラのフォルダの設定を促す)

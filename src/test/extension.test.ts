@@ -175,6 +175,41 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         await closeEditor();
     });
 
+    test('ラベル: ホバー・定義へ移動・参照の検索・名前の一括変更・アウトライン', async () => {
+        const editor = await openUntitled("#Static 0x08000000\nGoto @msg\n#Org @MSG\n#Text\nこんにちは\n#EndText\n");
+        const uri = editor.document.uri;
+        const at = new vscode.Position(1, 6);
+
+        // ホバー: 定義した行の番号と、その後の中身
+        const hovers = await vscode.commands.executeCommand<vscode.Hover[]>("vscode.executeHoverProvider", uri, at);
+        const hoverText = hovers.flatMap(h => h.contents).map(c => typeof c === "string" ? c : c.value).join("\n");
+        assert.match(hoverText, /\*\*@msg\*\* \(3 行目\)/);
+        assert.match(hoverText, /#Text\nこんにちは\n#EndText/);
+
+        // 定義へ移動 (大文字と小文字は区別しない)
+        const definitions = await vscode.commands.executeCommand<vscode.Location[]>(
+            "vscode.executeDefinitionProvider", uri, at);
+        assert.deepStrictEqual(definitions.map(d => [d.range.start.line, d.range.start.character]), [[2, 5]]);
+
+        // 参照の検索 (定義を含む)
+        const references = await vscode.commands.executeCommand<vscode.Location[]>(
+            "vscode.executeReferenceProvider", uri, at);
+        assert.deepStrictEqual(references.map(r => r.range.start.line).sort(), [1, 2]);
+
+        // 名前の一括変更 (@ の後ろを書き換える)
+        const rename = await vscode.commands.executeCommand<vscode.WorkspaceEdit>(
+            "vscode.executeDocumentRenameProvider", uri, at, "greeting");
+        await vscode.workspace.applyEdit(rename);
+        assert.strictEqual(textOf(editor), "#Static 0x08000000\nGoto @greeting\n#Org @greeting\n#Text\nこんにちは\n#EndText\n");
+
+        // アウトライン
+        const symbols = await vscode.commands.executeCommand<vscode.DocumentSymbol[]>(
+            "vscode.executeDocumentSymbolProvider", uri);
+        assert.deepStrictEqual(symbols.map(s => [s.name, s.detail, s.range.start.line, s.range.end.line]),
+            [["@greeting", "#Text", 2, 5]]);
+        await closeEditor();
+    });
+
     test('#Text のあとで改行すると #EndText を補う', async () => {
         const editor = await openUntitled("#Text");
         await vscode.commands.executeCommand("type", { text: "\n" });

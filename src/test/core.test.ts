@@ -9,7 +9,7 @@ import {
     completionPlace, completionCommands, CommandDef, parseCharTableCsv, checkCharTableCsv, tableEntryAt, CharTables,
     checkDeprecated,
     checkArgs, parseArgsSpec, assignArgTypes, checkCommandsCsv, formatCsvProblem,
-    labelHoverAt,
+    labelHoverAt, labelAt, labelLocations, labelSymbols, renameLabelEdits,
 } from '../core';
 
 const COMMANDS = new Set(["#org", "#static", "#text", "#endtext", "#braille", "#endbraille",
@@ -206,6 +206,76 @@ suite('labelHoverAt (ラベルのホバー: 定義とその後の中身)', () =>
         const code = ["Goto @s", "#Org @s", ...Array.from({ length: 6 }, (_, i) => `Wait ${i}`)];
         assert.deepStrictEqual(labelHoverAt(code, 0, 6),
             { name: "s", line: 1, lines: Array.from({ length: 5 }, (_, i) => `Wait ${i}`), truncated: true });
+    });
+});
+
+suite('ラベルの定義へ移動・参照の検索・アウトライン・名前の一括変更', () => {
+    const doc = [
+        "#Static 0x08800000",             // 0
+        "#Org @Main",                     // 1
+        "MsgBox @msg 2 // @msg",          // 2 (コメントの中は対象外)
+        "CallAsm (@asm + 1)",             // 3
+        "Goto @MAIN",                     // 4
+        "",                               // 5
+        "#Org @msg",                      // 6
+        "#Text",                          // 7
+        "@msg",                           // 8 (#Text の本文は対象外)
+        "#EndText",                       // 9
+        "#Org @a",                        // 10
+        "#Org @asm",                      // 11
+        "#Thumb",                         // 12
+        "@asm: bx lr",                    // 13 (#Thumb の中は対象外)
+        "#EndThumb",                      // 14
+        "#Org @data",                     // 15
+        "#Raw 01",                        // 16
+        "",                               // 17
+    ];
+
+    test('カーソル位置のラベル (定義・参照・式の中)', () => {
+        assert.strictEqual(labelAt(doc, 1, 6)!.name, "Main");
+        assert.strictEqual(labelAt(doc, 1, 6)!.definition, true);
+        assert.strictEqual(labelAt(doc, 3, 10)!.name, "asm");
+        assert.strictEqual(labelAt(doc, 2, 1), null);     // 命令名
+        assert.strictEqual(labelAt(doc, 2, 18), null);    // コメント
+        assert.strictEqual(labelAt(doc, 8, 1), null);     // #Text の本文
+    });
+
+    test('定義と参照 (大文字と小文字は区別しない。コメント・ブロックの中は含まない)', () => {
+        const main = labelLocations(doc, "main");
+        assert.deepStrictEqual([main.definition!.line, main.definition!.start], [1, 5]);
+        assert.deepStrictEqual(main.occurrences.map(t => [t.line, t.start, t.end, t.definition]),
+            [[1, 5, 10, true], [4, 5, 10, false]]);
+        assert.deepStrictEqual(labelLocations(doc, "msg").occurrences.map(t => t.line), [2, 6]);
+        assert.strictEqual(labelLocations(doc, "none").definition, null);
+    });
+
+    test('アウトライン: ラベルの範囲は次の #Org の前まで (後ろの空行は除く)。種類はラベルの先で決める', () => {
+        assert.deepStrictEqual(labelSymbols(doc).map(s => [s.name, s.line, s.endLine, s.kind]), [
+            ["Main", 1, 4, "script"],
+            ["msg", 6, 9, "text"],
+            ["a", 10, 10, "thumb"],     // 続けて書いた #Org @asm の先
+            ["asm", 11, 14, "thumb"],
+            ["data", 15, 16, "raw"],
+        ]);
+        // 2回目の定義は出さない。中身のないラベル
+        assert.deepStrictEqual(labelSymbols(["#Org @x", "#Org @X", "#Org @y"]).map(s => [s.name, s.kind]),
+            [["x", "empty"], ["y", "empty"]]);
+    });
+
+    test('名前の一括変更: 定義と参照の @ の後ろを書き換える', () => {
+        assert.deepStrictEqual(renameLabelEdits(doc, 4, 6, "start"), [
+            { line: 1, start: 6, end: 10 }, { line: 4, start: 6, end: 10 }]);
+        // 先頭の @ はあってもよい。大文字と小文字だけを変えるのはよい
+        assert.ok(Array.isArray(renameLabelEdits(doc, 6, 6, "@Message")));
+        assert.ok(Array.isArray(renameLabelEdits(doc, 6, 6, "MSG")));
+    });
+
+    test('名前の一括変更ができないとき (理由を返す)', () => {
+        assert.strictEqual(renameLabelEdits(doc, 2, 1, "x"), "ラベルの上で名前を変更してください");
+        assert.strictEqual(renameLabelEdits(doc, 6, 6, "1st"),
+            "ラベル名 @1st は使えません。英数字と _ で書いてください (数字からは始められません)");
+        assert.strictEqual(renameLabelEdits(doc, 6, 6, "ASM"),
+            "ラベル @asm は 12 行目ですでに定義されています (大文字と小文字は区別しません)");
     });
 });
 

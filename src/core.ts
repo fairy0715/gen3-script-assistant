@@ -675,7 +675,7 @@ export interface Problem {
     severity: Severity;
 }
 
-interface LabelUse {
+export interface LabelUse {
     name: string;
     line: number;
     start: number;
@@ -806,7 +806,7 @@ export function checkBlocks(infos: LineInfo[]): Problem[] {
 }
 
 /** 行の中のラベル。definition は #Org @name の定義 (それ以外は参照) */
-interface LabelToken extends LabelUse {
+export interface LabelToken extends LabelUse {
     definition: boolean;
 }
 
@@ -916,6 +916,117 @@ export function labelHoverAt(lines: string[], line: number, character: number): 
         body.push(lines[i].trimEnd());
     }
     return { name: use.name, line: defLine, lines: body, truncated };
+}
+
+// ===============================
+// ラベルの定義へ移動・参照の検索・アウトライン・名前の一括変更
+// (同じファイルの中だけ。大文字と小文字は区別しない。#Thumb の中のアセンブリのラベルは対象外)
+// ===============================
+
+/** line 行目の character の位置にあるラベル (定義・参照。名前が使えないものは除く)。なければ null */
+export function labelAt(lines: string[], line: number, character: number): LabelToken | null {
+    const infos = parseLines(lines);
+    return labelTokens(infos[line], line)
+        .find(t => t.start <= character && character <= t.end && LABEL_NAME.test(t.name)) ?? null;
+}
+
+/** ラベル name の位置: 最初の定義と、すべての定義・参照 (書いた順) */
+export interface LabelLocations {
+    definition: LabelToken | null;
+    occurrences: LabelToken[];
+}
+
+/** ファイルの中の、ラベル name (大文字と小文字は区別しない) の定義と参照 */
+export function labelLocations(lines: string[], name: string): LabelLocations {
+    const key = name.toLowerCase();
+    const occurrences = parseLines(lines)
+        .flatMap((info, line) => labelTokens(info, line))
+        .filter(t => t.name.toLowerCase() === key);
+    return { definition: occurrences.find(t => t.definition) ?? null, occurrences };
+}
+
+/** ラベルの先の種類 (アウトラインの見分けに使う) */
+export type LabelTargetKind = "script" | "text" | "braille" | "thumb" | "raw" | "empty";
+
+/** アウトラインのラベル: 定義の位置と、範囲 (定義の行から、次の #Org の前の行まで) */
+export interface LabelSymbol {
+    name: string;
+    line: number;
+    start: number;
+    end: number;
+    endLine: number;
+    kind: LabelTargetKind;
+}
+
+/**
+ * アウトラインに出すラベル (#Org @name の最初の定義。書いた順)。
+ * 範囲は定義の行から、次の #Org の前の行まで (最後のラベルはファイルの最後まで)。
+ * 種類は、続けて書いた #Org @x・空行・コメントの行を飛ばした次の行で決める
+ */
+export function labelSymbols(lines: string[]): LabelSymbol[] {
+    const infos = parseLines(lines);
+    const isOrg = (info: LineInfo) => info.kind === "code" && info.tokens[0].text.toLowerCase() === "#org";
+    const orgLines = infos.flatMap((info, line) => isOrg(info) ? [line] : []);
+    const seen = new Set<string>();
+    const symbols: LabelSymbol[] = [];
+    infos.forEach((info, line) => {
+        const def = labelTokens(info, line).find(t => t.definition && LABEL_NAME.test(t.name));
+        if (!def || seen.has(def.name.toLowerCase())) {
+            return;
+        }
+        seen.add(def.name.toLowerCase());
+        const next = orgLines.find(l => l > line);
+        let endLine = (next ?? infos.length) - 1;
+        while (endLine > line && infos[endLine].kind === "blank") {
+            endLine--;
+        }
+        let kind: LabelTargetKind = "empty";
+        for (let i = line + 1; i < infos.length; i++) {
+            const after = infos[i];
+            if (after.kind === "blank" || (isOrg(after) && after.tokens[1]?.text.startsWith("@"))) {
+                continue;
+            }
+            if (after.kind === "blockStart") {
+                kind = after.block!;
+            } else if (after.kind === "code" && !isOrg(after)) {
+                kind = after.tokens[0].text.toLowerCase() === "#raw" ? "raw" : "script";
+            }
+            break;
+        }
+        symbols.push({ name: def.name, line, start: def.start, end: def.end, endLine, kind });
+    });
+    return symbols;
+}
+
+/** 名前の一括変更で書き換える所 (@ を除いた名前の部分) */
+export interface LabelEdit {
+    line: number;
+    start: number;
+    end: number;
+}
+
+/**
+ * line 行目の character の位置のラベルを newName (先頭の @ はあってもなくてもよい) に変えるときの書き換え。
+ * 定義と参照をすべて書き換える (コメント・#Text の本文・#Thumb の中は書き換えない)。
+ * 変えられないときは理由の文字列: ラベルの上でない・名前が使えない・ほかのラベルと同じ名前になる
+ */
+export function renameLabelEdits(lines: string[], line: number, character: number, newName: string): LabelEdit[] | string {
+    const label = labelAt(lines, line, character);
+    if (!label) {
+        return "ラベルの上で名前を変更してください";
+    }
+    const name = newName.trim().replace(/^@/, "");
+    if (!LABEL_NAME.test(name)) {
+        return `ラベル名 @${name} は使えません。英数字と _ で書いてください (数字からは始められません)`;
+    }
+    // 大文字と小文字だけを変えるのはよい。ほかのラベルと同じ名前 (大文字と小文字は区別しない) にはできない
+    if (name.toLowerCase() !== label.name.toLowerCase()) {
+        const other = labelLocations(lines, name).definition;
+        if (other) {
+            return `ラベル @${other.name} は ${other.line + 1} 行目ですでに定義されています (大文字と小文字は区別しません)`;
+        }
+    }
+    return labelLocations(lines, label.name).occurrences.map(t => ({ line: t.line, start: t.start + 1, end: t.end }));
 }
 
 /**
