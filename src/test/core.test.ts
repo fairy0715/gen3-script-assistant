@@ -9,7 +9,7 @@ import {
     completionPlace, completionCommands, CommandDef, parseCharTableCsv, checkCharTableCsv, tableEntryAt, CharTables,
     checkDeprecated,
     checkArgs, parseArgsSpec, assignArgTypes, checkCommandsCsv, formatCsvProblem,
-    labelHoverAt, labelAt, labelLocations, labelSymbols, renameLabelEdits,
+    labelHoverAt, labelAt, labelLocations, labelSymbols, renameLabelEdits, foldingRanges,
 } from '../core';
 
 const COMMANDS = new Set(["#org", "#static", "#text", "#endtext", "#braille", "#endbraille",
@@ -276,6 +276,36 @@ suite('ラベルの定義へ移動・参照の検索・アウトライン・名�
             "ラベル名 @1st は使えません。英数字と _ で書いてください (数字からは始められません)");
         assert.strictEqual(renameLabelEdits(doc, 6, 6, "ASM"),
             "ラベル @asm は 12 行目ですでに定義されています (大文字と小文字は区別しません)");
+    });
+});
+
+suite('foldingRanges (折りたたみ)', () => {
+    test('ブロックと #Org ごとの区間 (区間の後ろの空行・コメントは除く。ブロックは区間の中に入れ子になる)', () => {
+        const doc = [
+            "#Static 0x08000000",  // 0
+            "#Org @main",          // 1
+            "    Wait 60",         // 2
+            "End",                 // 3
+            "",                    // 4
+            "// メッセージ",        // 5
+            "#Org @msg",           // 6
+            "#Text",               // 7
+            "あ",                   // 8
+            "#Org @x",             // 9  (#Text の本文なので区間を区切らない)
+            "#EndText",            // 10
+            "#Org @a",             // 11 (1行だけの区間は畳まない)
+            "#Org 0x08001000",     // 12
+            "#Thumb",              // 13
+            "    bx lr",           // 14
+            "#EndThumb",           // 15
+        ];
+        assert.deepStrictEqual(foldingRanges(doc).map(r => [r.start, r.end]),
+            [[1, 3], [6, 10], [7, 10], [12, 15], [13, 15]]);
+    });
+
+    test('閉じていないブロックは畳まない', () => {
+        assert.deepStrictEqual(foldingRanges(["#Braille", "あ"]), []);
+        assert.deepStrictEqual(foldingRanges(["#Org @x", "#Text", "あ"]).map(r => [r.start, r.end]), [[0, 2]]);
     });
 });
 

@@ -958,6 +958,24 @@ export interface LabelSymbol {
     kind: LabelTargetKind;
 }
 
+/** #Org の行 (ブロックの中の #Org は文字なので含めない) */
+function isOrgLine(info: LineInfo): boolean {
+    return info.kind === "code" && info.tokens[0].text.toLowerCase() === "#org";
+}
+
+/** line 行目から始まる区間の最後の行: 次の #Org の前の行まで (後ろの空行・コメントだけの行は除く) */
+function sectionEndLine(infos: LineInfo[], line: number): number {
+    let next = line + 1;
+    while (next < infos.length && !isOrgLine(infos[next])) {
+        next++;
+    }
+    let endLine = next - 1;
+    while (endLine > line && infos[endLine].kind === "blank") {
+        endLine--;
+    }
+    return endLine;
+}
+
 /**
  * アウトラインに出すラベル (#Org @name の最初の定義。書いた順)。
  * 範囲は定義の行から、次の #Org の前の行まで (最後のラベルはファイルの最後まで)。
@@ -965,8 +983,6 @@ export interface LabelSymbol {
  */
 export function labelSymbols(lines: string[]): LabelSymbol[] {
     const infos = parseLines(lines);
-    const isOrg = (info: LineInfo) => info.kind === "code" && info.tokens[0].text.toLowerCase() === "#org";
-    const orgLines = infos.flatMap((info, line) => isOrg(info) ? [line] : []);
     const seen = new Set<string>();
     const symbols: LabelSymbol[] = [];
     infos.forEach((info, line) => {
@@ -975,20 +991,16 @@ export function labelSymbols(lines: string[]): LabelSymbol[] {
             return;
         }
         seen.add(def.name.toLowerCase());
-        const next = orgLines.find(l => l > line);
-        let endLine = (next ?? infos.length) - 1;
-        while (endLine > line && infos[endLine].kind === "blank") {
-            endLine--;
-        }
+        const endLine = sectionEndLine(infos, line);
         let kind: LabelTargetKind = "empty";
         for (let i = line + 1; i < infos.length; i++) {
             const after = infos[i];
-            if (after.kind === "blank" || (isOrg(after) && after.tokens[1]?.text.startsWith("@"))) {
+            if (after.kind === "blank" || (isOrgLine(after) && after.tokens[1]?.text.startsWith("@"))) {
                 continue;
             }
             if (after.kind === "blockStart") {
                 kind = after.block!;
-            } else if (after.kind === "code" && !isOrg(after)) {
+            } else if (after.kind === "code" && !isOrgLine(after)) {
                 kind = after.tokens[0].text.toLowerCase() === "#raw" ? "raw" : "script";
             }
             break;
@@ -996,6 +1008,38 @@ export function labelSymbols(lines: string[]): LabelSymbol[] {
         symbols.push({ name: def.name, line, start: def.start, end: def.end, endLine, kind });
     });
     return symbols;
+}
+
+/** 折りたたみの範囲 (start 行から end 行まで。start の行は残り、その後ろが畳まれる) */
+export interface FoldRange {
+    start: number;
+    end: number;
+}
+
+/**
+ * 折りたたみの範囲:
+ * - #Text・#Braille・#Thumb ブロックの開始から終了まで (閉じていないブロックは畳まない)
+ * - #Org ごとの区間 (#Org の行から次の #Org の前まで。範囲はアウトラインと同じ)。1行だけの区間は畳まない
+ * 書いた順 (開始の行の順) に返す
+ */
+export function foldingRanges(lines: string[]): FoldRange[] {
+    const infos = parseLines(lines);
+    const ranges: FoldRange[] = [];
+    let blockStart: number | null = null;
+    infos.forEach((info, line) => {
+        if (isOrgLine(info)) {
+            const end = sectionEndLine(infos, line);
+            if (end > line) {
+                ranges.push({ start: line, end });
+            }
+        } else if (info.kind === "blockStart") {
+            blockStart = line;
+        } else if (info.kind === "blockEnd" && blockStart !== null) {
+            ranges.push({ start: blockStart, end: line });
+            blockStart = null;
+        }
+    });
+    return ranges.sort((a, b) => a.start - b.start);
 }
 
 /** 名前の一括変更で書き換える所 (@ を除いた名前の部分) */

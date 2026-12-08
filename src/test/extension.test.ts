@@ -210,6 +210,14 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         await closeEditor();
     });
 
+    test('折りたたみ: ブロックと #Org ごとの区間', async () => {
+        const editor = await openUntitled("#Static 0x08000000\n#Org @main\nGoto @msg\n#Org @msg\n#Text\nこんにちは\n#EndText\n");
+        const ranges = await vscode.commands.executeCommand<vscode.FoldingRange[]>(
+            "vscode.executeFoldingRangeProvider", editor.document.uri);
+        assert.deepStrictEqual(ranges.map(r => [r.start, r.end]), [[1, 2], [3, 6], [4, 6]]);
+        await closeEditor();
+    });
+
     test('#Text のあとで改行すると #EndText を補う', async () => {
         const editor = await openUntitled("#Text");
         await vscode.commands.executeCommand("type", { text: "\n" });
