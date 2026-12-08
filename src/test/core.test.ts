@@ -897,6 +897,32 @@ suite('checkCommandsCsv (commands.csv の書き誤り)', () => {
         });
     }
 
+    // [先の行の detail, 後の行の detail]。コンパイラの tests/test_api.py と同じ組み合わせ
+    const differentGames: [string, string][] = [
+        ["[Em]回転床", "[海外版FRLG]点字"],      // ゲームによって別の命令
+        ["[RS]", "[EmFRLG][ふしぎなおくりもの]"],  // 先頭の [ ] だけを見る
+        ["[RSEm]", "[FRLG?]"],
+    ];
+    for (const [firstDetail, aliasDetail] of differentGames) {
+        test(`同じ opcode で args が違っても、印のゲームが重ならなければ何も出さない: ${firstDetail} / ${aliasDetail}`, () => {
+            const result = check(`Cmd,D3,2,${firstDetail},\nAlias,D3,A,${aliasDetail},\n`);
+            assert.deepStrictEqual([result.errors, sameOpcode(result.warnings)], [[], []]);
+        });
+    }
+
+    const sameOrUnknownGames: [string, string][] = [
+        ["[Em]", "[RSEm]"],               // ゲームが重なる
+        ["[Em]", "点字"],                 // 片方に印がない
+        ["[Em]", "[ふしぎなおくりもの]"],  // 印にゲームの名前がない
+        ["説明[Em]", "[FRLG]"],            // 先頭にない
+    ];
+    for (const [firstDetail, aliasDetail] of sameOrUnknownGames) {
+        test(`同じ opcode で args が違い、印のゲームが重なるか分からなければ警告する: ${firstDetail} / ${aliasDetail}`, () => {
+            const result = check(`Cmd,D3,2,${firstDetail},\nAlias,D3,A,${aliasDetail},\n`);
+            assert.strictEqual(sameOpcode(result.warnings).length, 1);
+        });
+    }
+
     test('行番号はファイルの行 (コメント・空行も数える)。3つ以上でも先の行と比べる', () => {
         const result = check([
             "# コメント",

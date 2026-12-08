@@ -176,7 +176,8 @@ function checkHeader(table: { headers: string[]; headerLine: number } | null,
  * - error:   引用符が閉じないまま終わる行 (値の中の改行)・見出しの行が決まった形でない (コンパイラは止まる。ほかは調べない)
  *            同じ name の行 (大文字小文字は区別しない)。その命令を使うとコンパイラはエラーで止まる
  * - warning: 名前の空白・見出しより多い列・読めない args 列 (書き誤りと思われるもの)と、
- *            同じ opcode で args が違う行 (逆コンパイルには先の行を使う)
+ *            同じ opcode で args が違う行 (逆コンパイルには先の行を使う)。ただし、両方の行の detail に
+ *            ゲームの印があり、そのゲームが重ならなければ出さない (ゲームによって別の命令)
  */
 export function checkCommandsCsv(text: string): CsvProblem[] {
     // 値の中の改行は、見出しより先にすべての行を調べる (コンパイラと同じ順。ほかは調べない)
@@ -236,6 +237,9 @@ export function checkCommandsCsv(text: string): CsvProblem[] {
         const first = table.rows[sameOpcode];
         const args = row.args ?? "";
         const firstArgs = first.args ?? "";
+        if (inDifferentGames(first.detail ?? "", row.detail ?? "")) {
+            return;     // ゲームによって別の命令 ([Em] と [海外版FRLG] など)
+        }
         if (argsSpecKey(args) !== argsSpecKey(firstArgs)) {
             const hex = opcode.toString(16).toUpperCase().padStart(2, "0");
             warn(`${row.name} は ${table.lineNumbers[sameOpcode]} 行目の ${first.name} と opcode (0x${hex}) が同じで、` +
@@ -243,6 +247,22 @@ export function checkCommandsCsv(text: string): CsvProblem[] {
         }
     });
     return problems;
+}
+
+/**
+ * detail の先頭の [ ] (ゲームの印) に書かれたゲーム (RS・Em・FRLG。コンパイラの detail_games と同じ規則)。
+ * 印がないか、印にゲームの名前がなければ空 ([ふしぎなおくりもの] など)
+ */
+function detailGames(detail: string): Set<string> {
+    const m = /^\s*\[([^\]]*)\]/.exec(detail);
+    return new Set(m ? m[1].match(/RS|Em|FRLG/g) ?? [] : []);
+}
+
+/** 2つの行の detail に、重ならないゲームの印があるか (同じ opcode でもゲームによって別の命令) */
+function inDifferentGames(first: string, second: string): boolean {
+    const a = detailGames(first);
+    const b = detailGames(second);
+    return a.size > 0 && b.size > 0 && [...a].every(game => !b.has(game));
 }
 
 /** args 列を読めるか (固定のバイト列 {12AB} の16進も確かめる。コンパイラが使った行で止まる誤りがないか) */
