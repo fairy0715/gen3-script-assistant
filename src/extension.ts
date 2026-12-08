@@ -10,6 +10,7 @@ import { registerSemanticTokensProvider } from './semanticTokens';
 import { registerBlockAutoClose } from './autoClose';
 import { registerNavigationProviders } from './navigation';
 import { registerFoldingProvider } from './folding';
+import { registerSignatureHelpProvider } from './signatureHelp';
 
 // ===============================
 // activate
@@ -40,6 +41,7 @@ export async function activate(context: vscode.ExtensionContext) {
     registerBlockAutoClose(context);
     registerNavigationProviders(context);
     registerFoldingProvider(context);
+    registerSignatureHelpProvider(context, store);
     registerConfigWatcher(context, store);
 
     // commands.csv と文字表・点字表を読み込む (未設定ならコンパイラのフォルダの設定を促す)

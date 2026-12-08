@@ -210,6 +210,19 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         await closeEditor();
     });
 
+    test('シグネチャヘルプ: 命令の書き方と今の引数', async () => {
+        const editor = await openUntitled("#Static 0x08000000\nWait \nWait 60 \n");
+        const helpAt = (line: number) => vscode.commands.executeCommand<vscode.SignatureHelp>(
+            "vscode.executeSignatureHelpProvider", editor.document.uri, new vscode.Position(line, editor.document.lineAt(line).text.length), " ");
+        const help = await helpAt(1);
+        assert.strictEqual(help.signatures[0].label, "Wait [フレーム数]");
+        assert.strictEqual((help.signatures[0].documentation as vscode.MarkdownString).value, "指定したフレーム数だけ待つ");
+        assert.strictEqual(help.activeParameter, 0);
+        // 引数が余るときは強調しない (範囲の外の番号)
+        assert.strictEqual((await helpAt(2)).activeParameter, 1);
+        await closeEditor();
+    });
+
     test('折りたたみ: ブロックと #Org ごとの区間', async () => {
         const editor = await openUntitled("#Static 0x08000000\n#Org @main\nGoto @msg\n#Org @msg\n#Text\nこんにちは\n#EndText\n");
         const ranges = await vscode.commands.executeCommand<vscode.FoldingRange[]>(

@@ -1226,6 +1226,97 @@ function argCountText(items: ArgItem[]): string {
     return contiguous ? `${counts[0]}〜${counts[counts.length - 1]} 個` : `${counts.join("・")} 個`;
 }
 
+/** シグネチャヘルプに出す引数の型の説明 */
+const ARG_TYPE_TEXTS: Record<string, string> = {
+    "1": "1バイトの数値",
+    "2": "2バイトの数値",
+    "4": "4バイトの数値",
+    "A": "アドレス (数値かラベル)",
+    "V": "仮想アドレス (数値かラベル)",
+    "F": "関数のアドレス (数値かラベル。ラベルの先が #Thumb なら +1)",
+    "B": "仮想アドレスの基準 (4バイトの数値)",
+};
+
+/** シグネチャヘルプの1つの引数: label の中の位置と説明 */
+export interface SignatureParameter {
+    start: number;
+    end: number;
+    documentation: string;
+}
+
+/** シグネチャヘルプ: 命令の書き方 (label) と、今書いている引数 (activeParameter。-1 は強調しない) */
+export interface SignatureInfo {
+    label: string;
+    documentation: string;   // hover の2行目以降 (Markdown)
+    parameters: SignatureParameter[];
+    activeParameter: number;
+}
+
+/**
+ * カーソルが命令の引数の所にあれば、その命令のシグネチャヘルプを返す。
+ * - 書き方は commands.csv の hover の1行目 (** を除く)。[..] と (..) を引数とし、その数が args 列の引数の数と同じときだけ
+ *   今書いている引数を強調する (省略できる引数はどの命令も最後なので、n 番目の引数は n 番目の [..])。
+ *   数が違えば書き方だけを出す。hover の1行目に [..] がなければ、args 列から [1] [A] (A) のように作る
+ * - 引数のない命令、commands.csv にない命令、ブロックの中、コメントの中では出さない
+ */
+export function signatureAt(lines: string[], line: number, character: number,
+    find: (name: string) => CommandDef | undefined): SignatureInfo | null {
+    const info = parseLines(lines.slice(0, line + 1))[line];
+    if (info?.kind !== "code") {
+        return null;
+    }
+    const before = lines[line].slice(0, character);
+    const command = info.tokens[0];
+    const commandEnd = command.start + command.text.length;
+    if (before.includes("//") || character <= commandEnd || !/\s/.test(before[commandEnd])) {
+        return null;
+    }
+    const def = find(command.text);
+    const items = def && parseArgsSpec(def.args ?? "");
+    if (!def || !items) {
+        return null;
+    }
+    const types = items.flatMap(item => item.types.map(type => ({ type, optional: item.optional })));
+    if (types.length === 0) {
+        return null;
+    }
+
+    // 今書いている引数の番号 (引数の途中・式の括弧の中なら、その引数)
+    const written = tokenizeArgs(before, commandEnd);
+    const inArg = written.length > 0 && (!/\s$/.test(before) || parenDepth(before) > 0);
+    const index = inArg ? written.length - 1 : written.length;
+
+    const typeText = (t: { type: string; optional: boolean }) =>
+        ARG_TYPE_TEXTS[t.type] + (t.optional ? "。省略できる" : "");
+    const hover = def.hover ?? "";
+    const newline = hover.indexOf("\\n");
+    const first = (newline === -1 ? hover : hover.slice(0, newline)).replace(/\*\*/g, "").trim();
+    const documentation = newline === -1 ? "" : hoverToMarkdown(hover.slice(newline + 2));
+    const groups = [...first.matchAll(/\[[^\]]*\]|\([^)]*\)/g)];
+
+    if (groups.length === 0) {
+        // hover に書き方がなければ args 列から作る
+        let label = def.name;
+        const parameters: SignatureParameter[] = [];
+        for (const t of types) {
+            const text = t.optional ? `(${t.type})` : `[${t.type}]`;
+            label += " ";
+            parameters.push({ start: label.length, end: label.length + text.length, documentation: typeText(t) });
+            label += text;
+        }
+        return { label, documentation, parameters, activeParameter: index < types.length ? index : -1 };
+    }
+    const matched = groups.length === types.length;
+    return {
+        label: first,
+        documentation,
+        parameters: groups.map((g, i) => ({
+            start: g.index!, end: g.index! + g[0].length, documentation: matched ? typeText(types[i]) : "",
+        })),
+        activeParameter: matched && index < types.length ? index : -1,
+    };
+}
+
 /** 数値の引数の値 (コンパイラの parse_int_token と同じ書き方)。書き方が誤っていれば null、値を求められない数字は undefined */
 function parseArgNumber(text: string): bigint | null | undefined {
     if (/^0x/i.test(text)) {

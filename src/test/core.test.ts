@@ -9,7 +9,7 @@ import {
     completionPlace, completionCommands, CommandDef, parseCharTableCsv, checkCharTableCsv, tableEntryAt, CharTables,
     checkDeprecated,
     checkArgs, parseArgsSpec, assignArgTypes, checkCommandsCsv, formatCsvProblem,
-    labelHoverAt, labelAt, labelLocations, labelSymbols, renameLabelEdits, foldingRanges,
+    labelHoverAt, labelAt, labelLocations, labelSymbols, renameLabelEdits, foldingRanges, signatureAt,
 } from '../core';
 
 const COMMANDS = new Set(["#org", "#static", "#text", "#endtext", "#braille", "#endbraille",
@@ -276,6 +276,63 @@ suite('ラベルの定義へ移動・参照の検索・アウトライン・名�
             "ラベル名 @1st は使えません。英数字と _ で書いてください (数字からは始められません)");
         assert.strictEqual(renameLabelEdits(doc, 6, 6, "ASM"),
             "ラベル @asm は 12 行目ですでに定義されています (大文字と小文字は区別しません)");
+    });
+});
+
+suite('signatureAt (シグネチャヘルプ)', () => {
+    const defs: CommandDef[] = [
+        { name: "SetVar", opcode: "16", args: "22", hover: "**SetVar** [VA VA] [nn nn]\\nイベント変数VA VAに\\nnn nnを代入する" },
+        { name: "HideMoney", opcode: "96", args: "(11)", hover: "**HideMoney** (xx) (yy)" },
+        { name: "Trainer", opcode: "5C", args: "122A(A)", hover: "**Trainer** [n1] [n2 n2] …" },
+        { name: "Mine", opcode: "F0", args: "1A", hover: "" },
+        { name: "End", opcode: "02", args: "", hover: "**End**" },
+    ];
+    const find = (name: string) => defs.find(d => d.name.toLowerCase() === name.toLowerCase());
+    const at = (line: string, character = line.length) => signatureAt(["#Static 0x08000000", line], 1, character, find);
+    const params = (info: ReturnType<typeof signatureAt>) =>
+        info!.parameters.map(p => info!.label.slice(p.start, p.end));
+
+    test('書き方は hover の1行目。今書いている引数を強調する', () => {
+        const info = at("SetVar ");
+        assert.strictEqual(info!.label, "SetVar [VA VA] [nn nn]");
+        assert.deepStrictEqual(params(info), ["[VA VA]", "[nn nn]"]);
+        assert.deepStrictEqual(info!.parameters.map(p => p.documentation), ["2バイトの数値", "2バイトの数値"]);
+        assert.strictEqual(info!.documentation, "イベント変数VA VAに\\\nnn nnを代入する");
+        assert.strictEqual(info!.activeParameter, 0);
+        assert.strictEqual(at("setvar 0x800D")!.activeParameter, 0);    // 引数の途中。大文字と小文字は区別しない
+        assert.strictEqual(at("SetVar 0x800D ")!.activeParameter, 1);
+        assert.strictEqual(at("SetVar 0x800D (1 + ")!.activeParameter, 1);   // 式の括弧の中
+        assert.strictEqual(at("SetVar 0x800D 1 ")!.activeParameter, -1);     // 引数が余る
+    });
+
+    test('(..) も引数。省略できる引数の説明', () => {
+        const info = at("HideMoney 0 ");
+        assert.deepStrictEqual(params(info), ["(xx)", "(yy)"]);
+        assert.strictEqual(info!.parameters[1].documentation, "1バイトの数値。省略できる");
+        assert.strictEqual(info!.activeParameter, 1);
+    });
+
+    test('[..] の数が引数の数と違えば、書き方だけを出して強調しない', () => {
+        const info = at("Trainer 0 ");
+        assert.strictEqual(info!.label, "Trainer [n1] [n2 n2] …");
+        assert.strictEqual(info!.activeParameter, -1);
+        assert.deepStrictEqual(info!.parameters.map(p => p.documentation), ["", ""]);
+    });
+
+    test('hover に書き方がなければ args 列から作る', () => {
+        const info = at("Mine 1 ");
+        assert.strictEqual(info!.label, "Mine [1] [A]");
+        assert.deepStrictEqual(params(info), ["[1]", "[A]"]);
+        assert.strictEqual(info!.activeParameter, 1);
+    });
+
+    test('出さないとき: 命令名の上・引数のない命令・知らない命令・コメント・ブロックの中', () => {
+        assert.strictEqual(at("SetVar"), null);
+        assert.strictEqual(at("SetVar 1", 3), null);
+        assert.strictEqual(at("End "), null);
+        assert.strictEqual(at("Unknown 1 "), null);
+        assert.strictEqual(at("SetVar 1 // "), null);
+        assert.strictEqual(signatureAt(["#Text", "SetVar "], 1, 7, find), null);
     });
 });
 
