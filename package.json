@@ -91,7 +91,8 @@
     "commands": [
       {
         "command": "gen3script.reloadCSV",
-        "title": "Gen3 Script: Reload CSV Commands (Force CSV → JSON)"
+        "category": "Gen3 Script",
+        "title": "Reload CSV Files"
       }
     ]
   },

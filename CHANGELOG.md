@@ -45,6 +45,7 @@
 ### 変更
 
 - commands.csv は JSON のキャッシュをやめ、起動時に直接読む。BOM 付きの CSV も読める
+- コマンドの名前を「Gen3 Script: Reload CSV Commands (Force CSV → JSON)」から「Gen3 Script: Reload CSV Files」にした。commands.csv・文字表・点字表を読み込み直すコマンドで、JSON は使っていない (コマンドの ID `gen3script.reloadCSV` は変えていない)
 - 未定義のラベルの参照を、警告からエラーにした (コンパイラも `Undefined label` で止まるため)
 - 命令の色は、行の先頭のトークンが命令名と一致するときだけ付ける
 - ラベルの診断は大文字と小文字を区別しない (コンパイラと同じ。`@Main` と `@main` は同じラベル)。大文字と小文字だけが違う定義は二重定義のエラーにする
