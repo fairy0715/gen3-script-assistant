@@ -2189,7 +2189,7 @@ function checkThumbInstruction(mnemonic: string, operands: string[], unified: bo
         if (unified && rn === 13) {
             if (writeBack && !isLoad) {
                 return `${shown} sp! は push と動作が違います (push は sp を減らしてから、その下に書き込みます)。` +
-                    `as の版によっては、エラーにならずに push になります`;
+                    `as のバージョンによっては、エラーにならずに push になります`;
             }
             if (writeBack) {
                 return list && list.some(n => n > 7 && n !== 15) ? `${shown} sp! に使えるのは r0〜r7 と pc だけです` : null;
