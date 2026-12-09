@@ -15,10 +15,6 @@
   "categories": [
     "Programming Languages"
   ],
-  "activationEvents": [
-    "onLanguage:gen3script",
-    "onCommand:gen3script.reloadCSV"
-  ],
   "main": "./dist/extension.js",
   "contributes": {
     "configuration": {
