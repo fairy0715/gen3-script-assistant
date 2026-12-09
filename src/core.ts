@@ -2157,6 +2157,7 @@ export function checkThumb(lines: string[], infos: LineInfo[]): Problem[] {
 export interface FormatOptions {
     commandCase: "csv" | "lower";               // 命令名・# の命令: commands.csv の書き方 / すべて小文字
     hexCase: "upper" | "lower" | "preserve";    // 16進の数字: 大文字 / 小文字 / 書いたまま
+    alignComments: boolean;                     // 行末のコメントを段落ごとに揃える (false はコメントの前の空白を書いたまま)
 }
 
 /** #Thumb のオプション (CSV にないので書き方をここに持つ) */
@@ -2179,6 +2180,7 @@ function displayWidth(text: string): number {
 interface FormattedLine {
     code: string;
     comment: string;
+    gap: string;                         // 書いたときのコメントの前の空白
     align: boolean;
     region: "code" | "thumb" | "none";   // コメントを揃える範囲。none は段落の区切り (空行・#Text の中身)
     raw?: string;                        // 書いたままにする行
@@ -2191,7 +2193,7 @@ interface FormattedLine {
  * - ラベルの参照: 定義 (#Org @name) の書き方。定義がなければそのまま
  * - 引数の間は空白1つ。( ) の中の二項演算子の前後は空白1つ (括弧の外は空白を入れると引数が分かれるので詰める)
  * - 16進: hexCase の書き方。#Raw は1バイトずつ空白で区切る
- * - 行末のコメント: 空行で区切った段落ごとに位置を揃える
+ * - 行末のコメント: 空行で区切った段落ごとに位置を揃える (alignComments が false なら、前の空白を書いたまま)
  * - 行末の空白は消す。#Text・#Braille の中身と、書き誤りのある式・#Raw は書いたまま
  */
 export function formatLines(lines: string[], commands: readonly CommandDef[], options: FormatOptions): string[] {
@@ -2322,15 +2324,17 @@ export function formatLines(lines: string[], commands: readonly CommandDef[], op
     };
 
     // #Thumb の中の行: コードの部分と、// または @ から後ろのコメント
-    const splitThumb = (raw: string): { code: string; comment: string } => {
+    const splitThumb = (raw: string): { code: string; comment: string; gap: string } => {
         const slash = raw.indexOf("//");
         const before = slash === -1 ? raw : raw.slice(0, slash);
         const statements = splitStatements(before);
         const last = statements[statements.length - 1];
         const at = last.start + last.text.length;
         const commentStart = at < before.length ? at : slash === -1 ? raw.length : slash;
-        return { code: raw.slice(0, commentStart).trim(), comment: raw.slice(commentStart).trimEnd() };
+        const code = raw.slice(0, commentStart);
+        return { code: code.trim(), comment: raw.slice(commentStart).trimEnd(), gap: trailingSpace(code) };
     };
+    const trailingSpace = (text: string) => /\s*$/.exec(text)![0];
     const THUMB_LABEL = /^[\w.$]+:/;
     const isPlainThumb = (code: string) => code !== "" && !code.includes(";") && !code.includes('"');
     const isInstruction = (code: string) => isPlainThumb(code) && !THUMB_LABEL.test(code) && !code.startsWith(".");
@@ -2359,42 +2363,42 @@ export function formatLines(lines: string[], commands: readonly CommandDef[], op
             blockStart = line;
         }
         if ((info.kind === "blockContent" || info.kind === "blockComment") && info.block !== "thumb") {
-            formatted.push({ code: "", comment: "", align: false, region: "none", raw });
+            formatted.push({ code: "", comment: "", gap: "", align: false, region: "none", raw });
             return;
         }
         if (info.kind === "blockContent") {
-            const { code, comment } = splitThumb(raw);
+            const { code, comment, gap } = splitThumb(raw);
             if (code === "") {
                 formatted.push(comment === ""
-                    ? { code: "", comment: "", align: false, region: "none" }
-                    : { code: "", comment: THUMB_INDENT + comment, align: false, region: "thumb" });
+                    ? { code: "", comment: "", gap: "", align: false, region: "none" }
+                    : { code: "", comment: THUMB_INDENT + comment, gap: "", align: false, region: "thumb" });
                 return;
             }
             if (!isPlainThumb(code)) {
-                formatted.push({ code: (THUMB_LABEL.test(code) ? "" : THUMB_INDENT) + code, comment, align: false, region: "thumb" });
+                formatted.push({ code: (THUMB_LABEL.test(code) ? "" : THUMB_INDENT) + code, comment, gap, align: false, region: "thumb" });
                 return;
             }
             const label = THUMB_LABEL.exec(code);
             if (label) {
                 const rest = code.slice(label[0].length).trim();
-                formatted.push({ code: rest === "" ? label[0] : `${label[0]} ${rest}`, comment, align: true, region: "thumb" });
+                formatted.push({ code: rest === "" ? label[0] : `${label[0]} ${rest}`, comment, gap, align: true, region: "thumb" });
                 return;
             }
             const [mnemonic] = code.split(/\s+/, 1);
             const operands = code.slice(mnemonic.length).trim();
             const width = code.startsWith(".") ? 0 : mnemonicWidths.get(blockStart)!;
             const head = operands === "" ? mnemonic : `${mnemonic.padEnd(width)} ${operands}`;
-            formatted.push({ code: THUMB_INDENT + head, comment, align: true, region: "thumb" });
+            formatted.push({ code: THUMB_INDENT + head, comment, gap, align: true, region: "thumb" });
             return;
         }
         const code = stripComment(raw);
         const comment = raw.slice(code.length).trimEnd();
         if (info.tokens.length === 0) {
             // 空行・コメントだけの行
-            formatted.push({ code: "", comment: comment.trim(), align: false, region: comment === "" ? "none" : "code" });
+            formatted.push({ code: "", comment: comment.trim(), gap: "", align: false, region: comment === "" ? "none" : "code" });
             return;
         }
-        formatted.push({ code: formatCode(info, code), comment, align: true, region: "code" });
+        formatted.push({ code: formatCode(info, code), comment, gap: trailingSpace(code), align: true, region: "code" });
     });
 
     // 行末のコメントの位置を、段落 (空行・#Text の中身・ブロックの出入りで区切る) ごとに揃える
@@ -2407,16 +2411,20 @@ export function formatLines(lines: string[], commands: readonly CommandDef[], op
         }
         groupStart = end;
     };
-    formatted.forEach((f, i) => {
-        if (i > 0 && (f.region === "none" || f.region !== formatted[i - 1].region)) {
-            flush(i);
-        }
-    });
-    flush(formatted.length);
+    if (options.alignComments) {
+        formatted.forEach((f, i) => {
+            if (i > 0 && (f.region === "none" || f.region !== formatted[i - 1].region)) {
+                flush(i);
+            }
+        });
+        flush(formatted.length);
+    }
 
     return formatted.map(f => f.raw !== undefined ? f.raw
         : f.code === "" ? f.comment
-            : f.comment === "" ? f.code.trimEnd() : `${f.code.trimEnd() === f.code ? f.code + " " : f.code}${f.comment}`);
+            : f.comment === "" ? f.code.trimEnd()
+                : !options.alignComments ? `${f.code}${f.gap}${f.comment}`
+                    : `${f.code.trimEnd() === f.code ? f.code + " " : f.code}${f.comment}`);
 }
 
 /** 末尾の空行を除き、最後を改行1つにする (行の配列の最後の "" が改行) */

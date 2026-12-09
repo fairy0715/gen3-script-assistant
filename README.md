@@ -52,7 +52,7 @@
 - 行末のコメントは、空行で区切った段落ごとに位置を揃えます。`#Thumb` の中は、命令名の後ろの位置も揃えます
 - 空行は足しも消しもしません。ファイルの最後は改行1つにします
 - `#Text`・`#Braille` の中は、行の前後の空白も文字になるので変えません
-- 設定 `gen3script.format.commandCase` で命令名をすべて小文字に、`gen3script.format.hexCase` で16進を小文字・書いたままにできます
+- 設定 `gen3script.format.commandCase` で命令名をすべて小文字に、`gen3script.format.hexCase` で16進を小文字・書いたままにできます。`gen3script.format.alignComments` をオフにすると、行末のコメントを揃えず、コメントの前の空白を書いたままにします (`#Thumb` の中も)
 
 ### 🔹 ハイライト
 

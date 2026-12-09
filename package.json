@@ -48,6 +48,11 @@
           "enumDescriptions": ["大文字 (0x3C)", "小文字 (0x3c)", "書いたまま"],
           "default": "upper",
           "description": "整形での16進の数字の書き方 (#Raw も)"
+        },
+        "gen3script.format.alignComments": {
+          "type": "boolean",
+          "default": true,
+          "description": "整形で、行末のコメントの位置を空行で区切った段落ごとに揃える (オフのときはコメントの前の空白を書いたままにする)"
         }
       }
     },

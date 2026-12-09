@@ -15,6 +15,7 @@ function formatOptions(document: vscode.TextDocument): FormatOptions {
     return {
         commandCase: config.get<FormatOptions["commandCase"]>("commandCase", "csv"),
         hexCase: config.get<FormatOptions["hexCase"]>("hexCase", "upper"),
+        alignComments: config.get<boolean>("alignComments", true),
     };
 }
 

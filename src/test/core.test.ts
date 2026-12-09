@@ -1358,7 +1358,7 @@ suite('formatLines (整形)', () => {
         "Lock", "FacePlayer", "MsgBox", "CheckFlag", "If", "CallAsm", "Release", "End", "Wait", "SetVirtualAddress"]
         .map(name => ({ name }));
     const fmt = (lines: string[], options: Partial<FormatOptions> = {}) =>
-        formatLines(lines, DEFS, { commandCase: "csv", hexCase: "upper", ...options });
+        formatLines(lines, DEFS, { commandCase: "csv", hexCase: "upper", alignComments: true, ...options });
 
     test('行頭・行末の空白を消し、命令名と # の命令を CSV の書き方にする', () => {
         assert.deepStrictEqual(fmt(["  #static 0x08800000  ", "\t#org @main", "  msgbox   @main   0x06 ", "   // メモ  "]),
@@ -1428,6 +1428,26 @@ suite('formatLines (整形)', () => {
             "Release",
             "",
             "End // c",
+        ]);
+    });
+
+    test('alignComments: false はコメントの前の空白を書いたまま (#Thumb の中も)', () => {
+        assert.deepStrictEqual(fmt([
+            "  lock   // a",
+            "faceplayer // b",
+            "release//c",
+            "#Thumb",
+            "push {lr}     @ d",
+            "  bx lr @ e",
+            "#EndThumb",
+        ], { alignComments: false }), [
+            "Lock   // a",
+            "FacePlayer // b",
+            "Release//c",
+            "#Thumb",
+            "    push {lr}     @ d",
+            "    bx   lr @ e",
+            "#EndThumb",
         ]);
     });
 
