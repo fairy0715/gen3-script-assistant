@@ -838,6 +838,17 @@ function labelTokens(info: LineInfo, line: number): LabelToken[] {
     if (info.kind !== "code") {
         return [];
     }
+    if (isAssertLine(info)) {
+        // #Assert は行の残り全体が条件。比較の記号の所で区切ってから、式と同じくラベルを探す
+        const condition = assertCondition(info);
+        if (!condition) {
+            return [];
+        }
+        const text = condition.text.replace(ASSERT_OP, op => " ".repeat(op.length));
+        return [...text.matchAll(/@[^\s+\-*()@]*/g)].map(match => ({
+            name: match[0].slice(1), line, start: match.index!, end: match.index! + match[0].length, definition: false,
+        }));
+    }
     const isOrg = info.tokens[0].text.toLowerCase() === "#org";
     const isDirective = info.tokens[0].text.startsWith("#");
     const result: LabelToken[] = [];
@@ -860,6 +871,122 @@ function labelTokens(info: LineInfo, line: number): LabelToken[] {
     return result;
 }
 
+// ===============================
+// #Assert (配置の確認)
+// ===============================
+
+/** #Assert の比較 (コンパイラの ASSERT_OP_RE と同じ。= は == の書き誤りとして見つける) */
+const ASSERT_OP = /==|!=|<=|>=|<|>|=/g;
+
+/** #Assert の行か。#Assert は何も配置しないので、ラベルの先を決めるときは飛ばす */
+function isAssertLine(info: LineInfo): boolean {
+    return info.kind === "code" && info.tokens[0].text.toLowerCase() === "#assert";
+}
+
+/**
+ * #Assert の行の条件。text は行の先頭からの列のまま (条件より前は空白。トークンの間の空白は空白にそろえる)。
+ * start・end は条件の範囲。条件がなければ null
+ */
+function assertCondition(info: LineInfo): { text: string; start: number; end: number } | null {
+    const rest = info.tokens.slice(1);
+    if (rest.length === 0) {
+        return null;
+    }
+    let text = "";
+    for (const token of rest) {
+        text = text.padEnd(token.start) + token.text;
+    }
+    return { text, start: rest[0].start, end: text.length };
+}
+
+/** 数値を「10進 (16進)」で示す */
+function showValue(value: bigint): string {
+    return value < 0n ? `${value} (-0x${(-value).toString(16).toUpperCase()})`
+        : `${value} (0x${value.toString(16).toUpperCase()})`;
+}
+
+const ASSERT_COMPARE: Record<string, (a: bigint, b: bigint) => boolean> = {
+    "==": (a, b) => a === b,
+    "!=": (a, b) => a !== b,
+    "<": (a, b) => a < b,
+    "<=": (a, b) => a <= b,
+    ">": (a, b) => a > b,
+    ">=": (a, b) => a >= b,
+};
+
+/**
+ * #Assert <式> <比較> <式> を調べる。どれもコンパイラがエラーで止まるもの:
+ * - 条件がない・比較がない・比較が2つ以上・= (== の書き誤り)
+ * - 式の書き方の誤り (命令の引数の式と同じ規則)
+ * - #RamScript での、置かれる位置による比較 (左辺 - 右辺 のラベルが打ち消し合わないもの)
+ * - ラベルを含まない条件が成り立たないもの (ラベルを含む条件は、ラベルの位置が決まるコンパイル時に確かめる)
+ * ラベル名の書き方と未定義のラベルは checkLabels が調べる
+ */
+export function checkAsserts(infos: LineInfo[]): Problem[] {
+    const problems: Problem[] = [];
+    // コンパイラはスクリプトを最後まで読んでから確かめるので、#RamScript の位置は問わない
+    const ramScript = infos.some(info => info.kind === "code" && info.tokens[0].text.toLowerCase() === "#ramscript");
+    infos.forEach((info, line) => {
+        if (!isAssertLine(info)) {
+            return;
+        }
+        const error = (start: number, end: number, message: string) =>
+            problems.push({ line, start, end, severity: "error", message });
+        const first = info.tokens[0];
+        const condition = assertCondition(info);
+        if (!condition) {
+            error(first.start, first.start + first.text.length, "#Assert には条件を書きます (例: #Assert @end - @main <= 995)");
+            return;
+        }
+        const { text, start, end } = condition;
+        const ops = [...text.matchAll(ASSERT_OP)];
+        if (ops.length === 0) {
+            error(start, end, "比較 (==・!=・<・<=・>・>=) がありません");
+            return;
+        }
+        if (ops.length > 1) {
+            error(ops[1].index!, ops[1].index! + ops[1][0].length, "比較は1つだけ書けます");
+            return;
+        }
+        const op = ops[0][0];
+        const opStart = ops[0].index!;
+        const opEnd = opStart + op.length;
+        if (op === "=") {
+            error(opStart, opEnd, "比べるときは == と書きます");
+            return;
+        }
+
+        const sides: ArgExpr[] = [];
+        for (const [from, to] of [[start, opStart], [opEnd, end]]) {
+            const sideText = text.slice(from, to);
+            const expr = parseArgExpr(sideText);
+            if (typeof expr === "string") {
+                // 式の範囲 (空なら比較の記号) に出す
+                const sideStart = from + (sideText.length - sideText.trimStart().length);
+                const sideEnd = to - (sideText.length - sideText.trimEnd().length);
+                error(sideStart < sideEnd ? sideStart : opStart, sideStart < sideEnd ? sideEnd : opEnd, `式を読めません: ${expr}`);
+                return;
+            }
+            if (expr === undefined) {
+                return;
+            }
+            sides.push(expr);
+        }
+        const [left, right] = sides;
+        if (labelWeight(left) !== labelWeight(right)) {
+            if (ramScript) {
+                error(start, end, "#RamScript では、置かれる位置によらない比較 (@end - @main <= 995 のようなラベル同士の差や、" +
+                    "ラベル同士の比較) だけ書けます");
+            }
+            return;
+        }
+        if (left.labels.size === 0 && right.labels.size === 0 && !ASSERT_COMPARE[op](left.value, right.value)) {
+            error(start, end, `条件が成り立ちません (左辺 ${showValue(left.value)}、右辺 ${showValue(right.value)})`);
+        }
+    });
+    return problems;
+}
+
 /** ラベルのホバー: ラベルの名前、定義した行 (0 始まり)、その後の中身 (書いたままの行) */
 export interface LabelHover {
     name: string;
@@ -874,7 +1001,7 @@ const LABEL_HOVER_CODE_LINES = 5;
 
 /**
  * line 行目の character の位置にあるラベルの参照 (引数の @name・式の中のラベル) の、定義と中身。
- * 中身は #Org @name の次の行から (空行・コメントの行と、続けて書いた #Org @x は飛ばす):
+ * 中身は #Org @name の次の行から (空行・コメントの行と、続けて書いた #Org @x・#Assert は飛ばす):
  * - #Text / #Braille / #Thumb なら、ブロックの開始から終了までの行
  * - それ以外は、次の #Org・ブロックの前までの命令の行
  * どちらも上限の行数まで。参照でない・定義がないなら null
@@ -916,8 +1043,8 @@ export function labelHoverAt(lines: string[], line: number, character: number): 
         }
         const isOrg = info.kind === "code" && info.tokens[0].text.toLowerCase() === "#org";
         if (body.length === 0) {
-            // 続けて書いた #Org @x は同じ位置のラベル
-            if (isOrg && info.tokens[1]?.text.startsWith("@")) {
+            // 続けて書いた #Org @x は同じ位置のラベル。#Assert は何も配置しない
+            if ((isOrg && info.tokens[1]?.text.startsWith("@")) || isAssertLine(info)) {
                 continue;
             }
             if (info.kind === "blockStart") {
@@ -999,7 +1126,7 @@ function sectionEndLine(infos: LineInfo[], line: number): number {
 /**
  * アウトラインに出すラベル (#Org @name の最初の定義。書いた順)。
  * 範囲は定義の行から、次の #Org の前の行まで (最後のラベルはファイルの最後まで)。
- * 種類は、続けて書いた #Org @x・空行・コメントの行を飛ばした次の行で決める
+ * 種類は、続けて書いた #Org @x・#Assert・空行・コメントの行を飛ばした次の行で決める
  */
 export function labelSymbols(lines: string[]): LabelSymbol[] {
     const infos = parseLines(lines);
@@ -1015,7 +1142,7 @@ export function labelSymbols(lines: string[]): LabelSymbol[] {
         let kind: LabelTargetKind = "empty";
         for (let i = line + 1; i < infos.length; i++) {
             const after = infos[i];
-            if (after.kind === "blank" || (isOrgLine(after) && after.tokens[1]?.text.startsWith("@"))) {
+            if (after.kind === "blank" || (isOrgLine(after) && after.tokens[1]?.text.startsWith("@")) || isAssertLine(after)) {
                 continue;
             }
             if (after.kind === "blockStart") {
@@ -1490,10 +1617,10 @@ const THUMB_EVEN_MESSAGE = "式の値が偶数になります。#Thumb の先の
 /**
  * #Org @x で定義したラベルの情報。どれもラベル名は小文字にしたもの (大文字と小文字は区別しない)
  * - defined: ラベル名 → 定義した行 (最初の定義)
- * - thumb: #Thumb ブロックの先頭にあるラベル。#Org @x の次の行 (空行・コメントの行と、続けて書いた #Org @y は飛ばす) が
+ * - thumb: #Thumb ブロックの先頭にあるラベル。#Org @x の次の行 (空行・コメントの行と、続けて書いた #Org @y・#Assert は飛ばす) が
  *   #Thumb なら、#Thumb の先頭のラベル (コンパイラは、#Thumb の先頭と同じ位置のラベルを Thumb の関数とし、F 引数で +1 する)
  * - aligned: 4 バイト境界にあると分かるラベル。#Org <アドレス>・#Static <アドレス> (4 の倍数) と #RamScript (先頭) の
- *   直後のラベル (間は空行・コメントの行と、続けて書いた #Org @y だけ)
+ *   直後のラベル (間は空行・コメントの行と、続けて書いた #Org @y・#Assert だけ)
  */
 function functionLabels(infos: LineInfo[]): { defined: Map<string, number>; thumb: Set<string>; aligned: Set<string> } {
     const defined = new Map<string, number>();
@@ -1502,7 +1629,8 @@ function functionLabels(infos: LineInfo[]): { defined: Map<string, number>; thum
     let pending: string[] = [];
     let atAlignedAddress = false;
     infos.forEach((info, line) => {
-        if (info.kind === "blank") {
+        // #Assert は何も配置しないので、間に書いてもラベルの先と位置は変わらない (コンパイラと同じ)
+        if (info.kind === "blank" || isAssertLine(info)) {
             return;
         }
         const [first, target] = info.tokens;
@@ -2192,6 +2320,7 @@ interface FormattedLine {
  * - 命令名・# の命令・#Thumb のオプション: commandCase の書き方。CSV にない命令の行は空白だけ直す
  * - ラベルの参照: 定義 (#Org @name) の書き方。定義がなければそのまま
  * - 引数の間は空白1つ。( ) の中の二項演算子の前後は空白1つ (括弧の外は空白を入れると引数が分かれるので詰める)
+ * - #Assert の条件: 比較と二項演算子の前後は空白1つ (行全体が1つの条件なので括弧の外も)
  * - 16進: hexCase の書き方。#Raw は1バイトずつ空白で区切る
  * - 行末のコメント: 空行で区切った段落ごとに位置を揃える (alignComments が false なら、前の空白を書いたまま)
  * - 行末の空白は消す。#Text・#Braille の中身と、書き誤りのある式・#Raw は書いたまま
@@ -2244,8 +2373,11 @@ export function formatLines(lines: string[], commands: readonly CommandDef[], op
         return hex(text);
     };
 
-    /** 式 ((@f+4) → (@f + 4))。書き誤りがあれば undefined */
-    const formatExpr = (text: string): string | undefined => {
+    /**
+     * 式 ((@f+4) → (@f + 4))。書き誤りがあれば undefined。
+     * spaced が false なら括弧の外は詰め、true なら括弧の外の演算子の前後にも空白を入れる (#Assert の条件)
+     */
+    const formatExpr = (text: string, spaced = false): string | undefined => {
         if (typeof parseArgExpr(text) === "string") {
             return undefined;
         }
@@ -2280,7 +2412,7 @@ export function formatLines(lines: string[], commands: readonly CommandDef[], op
                 depth--;
                 result += item;
             } else if (binary) {
-                result += depth > 0 ? ` ${item} ` : item;
+                result += depth > 0 || spaced ? ` ${item} ` : item;
             } else if (item === "+" || item === "-") {
                 result += item;   // 単項
             } else {
@@ -2312,6 +2444,20 @@ export function formatLines(lines: string[], commands: readonly CommandDef[], op
                 return canonical === undefined ? text : nameOf(canonical);
             };
             return [name, ...args.map(t => option(t.text))].join(" ");
+        }
+        if (lower === "#assert") {
+            // 行全体が1つの条件なので、比較と演算子の前後に空白1つ (書き誤りがあれば空白だけ直す)
+            const condition = assertCondition(info);
+            const ops = condition ? [...condition.text.matchAll(ASSERT_OP)] : [];
+            if (condition && ops.length === 1 && ops[0][0] !== "=") {
+                const opStart = ops[0].index!;
+                const left = formatExpr(condition.text.slice(condition.start, opStart), true);
+                const right = formatExpr(condition.text.slice(opStart + ops[0][0].length), true);
+                if (left && right) {
+                    return `${name} ${left} ${ops[0][0]} ${right}`;
+                }
+            }
+            return [name, ...args.map(t => t.text)].join(" ");
         }
         if (lower.startsWith("#")) {
             // # の命令の引数は空白だけで区切るので、式には空白を入れない (#Org @name の定義はそのまま)

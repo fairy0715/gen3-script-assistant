@@ -8,7 +8,7 @@ import {
     hoverToMarkdown,
     completionPlace, completionCommands, CommandDef, parseCharTableCsv, checkCharTableCsv, tableEntryAt, CharTables,
     checkDeprecated,
-    checkArgs, parseArgsSpec, assignArgTypes, checkCommandsCsv, formatCsvProblem,
+    checkArgs, checkAsserts, parseArgsSpec, assignArgTypes, checkCommandsCsv, formatCsvProblem,
     labelHoverAt, labelAt, labelLocations, labelSymbols, renameLabelEdits, foldingRanges, signatureAt,
     formatLines, trimTrailingBlankLines, FormatOptions,
 } from '../core';
@@ -1515,5 +1515,93 @@ suite('formatLines (整形)', () => {
         assert.deepStrictEqual(trimTrailingBlankLines(["End", "", ""]), ["End", ""]);
         assert.deepStrictEqual(trimTrailingBlankLines(["End"]), ["End", ""]);
         assert.deepStrictEqual(trimTrailingBlankLines(["", ""]), [""]);
+    });
+});
+
+suite('#Assert (配置の確認)', () => {
+    const check = (doc: string[]) =>
+        checkAsserts(parseLines(doc)).map(p => [p.line, p.start, p.end, p.message]);
+
+    test('正しく書けていれば何も出さない (ラベルを含む条件はコンパイル時に確かめる)', () => {
+        assert.deepStrictEqual(check([
+            "#Static 0x08000000", "#Org @main",
+            "#Assert @end - @main <= 995", "#Assert @end-@main!=0 // メモ", "#Assert (@end - @main) * 2 > 5",
+            "#Assert @end >= 0x08000003", "#Assert @main < @end", "#Assert 3 == 3", "#assert 1 + 2 * 3 >= 7",
+            "#Org @end",
+        ]), []);
+    });
+
+    test('書き方の誤り', () => {
+        assert.deepStrictEqual(check([
+            "#Assert",
+            "#Assert @a - @b",
+            "#Assert @a = 1",
+            "#Assert 1 < 2 < 3",
+            "#Assert (1 + 2 == 3",
+            "#Assert == 3",
+            "#Assert   1 +  == 3",
+        ]), [
+            [0, 0, 7, "#Assert には条件を書きます (例: #Assert @end - @main <= 995)"],
+            [1, 8, 15, "比較 (==・!=・<・<=・>・>=) がありません"],
+            [2, 11, 12, "比べるときは == と書きます"],
+            [3, 14, 15, "比較は1つだけ書けます"],
+            [4, 8, 14, "式を読めません: ) がありません"],
+            [5, 8, 10, "式を読めません: 値がありません"],
+            [6, 10, 13, "式を読めません: 値がありません"],
+        ]);
+    });
+
+    test('ラベルを含まない条件は、成り立たなければ error', () => {
+        assert.deepStrictEqual(check(["#Assert 2 * 3 > 0x10", "#Assert 1 - 2 == 0"]), [
+            [0, 8, 20, "条件が成り立ちません (左辺 6 (0x6)、右辺 16 (0x10))"],
+            [1, 8, 18, "条件が成り立ちません (左辺 -1 (-0x1)、右辺 0 (0x0))"],
+        ]);
+    });
+
+    test('#RamScript では、置かれる位置によらない比較だけ書ける (#RamScript の位置は問わない)', () => {
+        const message = "#RamScript では、置かれる位置によらない比較 (@end - @main <= 995 のようなラベル同士の差や、" +
+            "ラベル同士の比較) だけ書けます";
+        assert.deepStrictEqual(check([
+            "#Assert @end <= 995", "#RamScript", "#Assert @end - @main <= 995", "#Assert @main < @end",
+            "#Assert @end - @main + @main > 0", "#Org @main", "#Org @end",
+        ]), [
+            [0, 8, 19, message],
+            [4, 8, 32, message],
+        ]);
+    });
+
+    test('条件の中のラベルは参照 (未定義・名前の誤り・定義へ移動・名前の一括変更)', () => {
+        const doc = ["#Static 0x08000000", "#Org @Main", "#Assert @end-@main<=@nope", "#Assert @1a > 0", "#Org @end"];
+        assert.deepStrictEqual(labels(doc).map(p => [p.line, p.start, p.end, p.severity]), [
+            [3, 8, 11, "error"],    // 名前の誤り
+            [2, 20, 25, "error"],   // 未定義
+        ]);
+        assert.deepStrictEqual(labelLocations(doc, "main").occurrences.map(t => [t.line, t.start, t.end]),
+            [[1, 5, 10], [2, 13, 18]]);
+        assert.deepStrictEqual(renameLabelEdits(doc, 2, 9, "fin"), [{ line: 2, start: 9, end: 12 }, { line: 4, start: 6, end: 9 }]);
+    });
+
+    test('#Assert は何も配置しないので、ラベルの先を決めるときは飛ばす', () => {
+        const doc = ["#Static 0x08000000", "CallAsm @f", "#Org @f", "#Assert @f - @g == 0", "#Org @g", "#Assert 1 == 1",
+            "#Thumb NoAlign", "bx lr", "#EndThumb"];
+        // #Thumb の先なので、+1 しないという情報は出さない
+        assert.deepStrictEqual(checkArgs(parseLines(doc), [{ name: "CallAsm", args: "F", detail: "" }]), []);
+        assert.deepStrictEqual(labelSymbols(doc).map(s => [s.name, s.kind]), [["f", "thumb"], ["g", "thumb"]]);
+        assert.deepStrictEqual(labelHoverAt(doc, 1, 9)!.lines, ["#Thumb NoAlign", "bx lr", "#EndThumb"]);
+    });
+
+    test('整形: 比較と演算子の前後に空白1つ (括弧の外も)。書き誤りがあれば空白だけ直す', () => {
+        const defs: CommandDef[] = [{ name: "#Org" }, { name: "#Assert" }];
+        const fmt = (lines: string[], options: Partial<FormatOptions> = {}) =>
+            formatLines(lines, defs, { commandCase: "csv", hexCase: "upper", alignComments: true, ...options });
+        assert.deepStrictEqual(fmt([
+            "#Org @Main", "#assert @end-@MAIN<=0x3e3", "#Assert (@end-@main)*2>-4", "#Assert   @a  =  1",
+            "#Assert 1<2<3", "#Assert", "#Org @end",
+        ]), [
+            "#Org @Main", "#Assert @end - @Main <= 0x3E3", "#Assert (@end - @Main) * 2 > -4", "#Assert @a = 1",
+            "#Assert 1<2<3", "#Assert", "#Org @end",
+        ]);
+        assert.deepStrictEqual(fmt(["#Assert @a-@b==0x3e3"], { commandCase: "lower", hexCase: "lower" }),
+            ["#assert @a - @b == 0x3e3"]);
     });
 });
