@@ -695,7 +695,7 @@ suite('checkThumb (#Thumb の GBA の CPU にない命令)', () => {
             [[1, 19, 29]]);
     });
 
-    test('アセンブラの版で結果が変わるものと、知らない語は error にしない (コンパイル時の as に任せる)', () => {
+    test('アセンブラのバージョンで結果が変わるものと、知らない語は error にしない (コンパイル時の as に任せる)', () => {
         assert.deepStrictEqual(thumbLines([".syntax unified", "nop.n", "udf 0", "foo r0", "bl.w f", "adds.n r0, r1"]),
             []);
         assert.deepStrictEqual(thumbLines(["udf 0", "nop.n"]), []);
@@ -721,7 +721,7 @@ suite('checkThumb (#Thumb の GBA の CPU にない命令)', () => {
             "ldmia sp!, {r4, lr}", ".syntax divided", "ldmia sp!, {r4}"]), [1, 2, 3, 5]);
     });
 
-    test('stmia sp! は push と動作が違うので error (as の版によっては push になる)', () => {
+    test('stmia sp! は push と動作が違うので error (as のバージョンによっては push になる)', () => {
         const lines = ["#Thumb", ".syntax unified", "stmia sp!, {r4}", "#EndThumb"];
         const problems = checkThumb(lines, parseLines(lines));
         assert.deepStrictEqual(problems.map(p => p.line), [2]);

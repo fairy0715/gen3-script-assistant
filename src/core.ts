@@ -1891,7 +1891,7 @@ export function findCommandSpans(infos: LineInfo[], commandNames: Set<string>): 
 // コンパイラは as で組み立ててから確かめるが、ここでは書いた文から判定する。
 // - 文法はブロックごとに旧来 (divided) から始まり、.syntax unified / divided で切り替わる
 // - unified では 16 ビット命令のデータ処理は s 付き (フラグを変える) で書く。s がないと 32 ビット命令になる
-// - アセンブラ (binutils) の版によらず誤りになるものだけを出す。版によって結果が変わるもの
+// - アセンブラ (binutils) のバージョンによらず誤りになるものだけを出す。バージョンによって結果が変わるもの
 //   (nop.n の機械語・udf を知っているかなど) と、即値やオフセットの範囲はコンパイル時の as に任せる
 
 /** ARMv4T の Thumb 命令 (長いものから調べる) */
@@ -2123,7 +2123,7 @@ function checkThumbInstruction(mnemonic: string, operands: string[], unified: bo
         }
         const allLow = !anyHigh;
         // 高位レジスタの add rd, rm (フラグを変えない)。足し算は入れ替えられるので Rd がどちらのソースと同じでもよい
-        // (add r0, r8, r0 は 2.19 以降の as ではエラーになるが、版によるのでコンパイル時に任せる)
+        // (add r0, r8, r0 は 2.19 以降の as ではエラーになるが、バージョンによるのでコンパイル時に任せる)
         if (base === "add" && (operands.length === 2 || rd === rn || rd === regs[2]) && !allLow) {
             return null;
         }
@@ -2182,7 +2182,7 @@ function checkThumbInstruction(mnemonic: string, operands: string[], unified: bo
         const writeBack = /!$/.test(operands[0] ?? "");
         const rn = registerNumber((operands[0] ?? "").replace(/!$/, ""));
         const list = registerList(operands[1] ?? "");
-        // unified では as が同じ動作の 16 ビット命令に置き換えることがある (版による)
+        // unified では as が同じ動作の 16 ビット命令に置き換えることがある (バージョンによる)
         // - レジスタ1つで ! なし → ldr / str (2.21 以降)
         // - ldmia sp! → pop (2.18 以降。pc を含むものは 2.44 以降)
         const single = list !== null && list.length === 1;
