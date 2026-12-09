@@ -1727,7 +1727,7 @@ export function checkArgs(infos: LineInfo[], commands: readonly CommandDef[]): P
             const target = name.toLowerCase();
             const definedAt = defined.get(target);
             if (definedAt !== undefined && definedAt < line && !thumb.has(target) && !aligned.has(target)) {
-                information(token, `@${name} は呼ぶ行より前で定義しているため、4バイト境界にないとコンパイルエラーになります ` +
+                information(token, `@${name} は呼ぶ行より前で定義されているため、4バイト境界にないとコンパイルエラーになります ` +
                     `(#Thumb で書くか、#Org @${name} を呼ぶ行より後ろに置くと自動で揃います)`);
             }
         };
