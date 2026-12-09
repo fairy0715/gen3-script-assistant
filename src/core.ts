@@ -2148,3 +2148,282 @@ export function checkThumb(lines: string[], infos: LineInfo[]): Problem[] {
     });
     return problems;
 }
+
+// ===============================
+// 整形 (ドキュメントのフォーマット)
+// 整形の前後でコンパイルの結果は変わらない。#Text・#Braille の中身は触らない
+// ===============================
+
+export interface FormatOptions {
+    commandCase: "csv" | "lower";               // 命令名・# の命令: commands.csv の書き方 / すべて小文字
+    hexCase: "upper" | "lower" | "preserve";    // 16進の数字: 大文字 / 小文字 / 書いたまま
+}
+
+/** #Thumb のオプション (CSV にないので書き方をここに持つ) */
+const THUMB_OPTIONS = ["NoFF", "NoAlign"];
+
+/** #Thumb の中の字下げ */
+const THUMB_INDENT = "    ";
+
+/** 表示の幅 (全角の文字は 2) */
+function displayWidth(text: string): number {
+    let width = 0;
+    for (const ch of text) {
+        width += /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/u.test(ch)
+            || ch.codePointAt(0)! > 0xFFFF ? 2 : 1;
+    }
+    return width;
+}
+
+/** 整形した行: コードの部分と行末のコメント。align が false の行はコメントの位置を揃えない */
+interface FormattedLine {
+    code: string;
+    comment: string;
+    align: boolean;
+    region: "code" | "thumb" | "none";   // コメントを揃える範囲。none は段落の区切り (空行・#Text の中身)
+    raw?: string;                        // 書いたままにする行
+}
+
+/**
+ * 文書の各行を整形する (行の数は変えない。末尾の空行は trimTrailingBlankLines で除く)。
+ * - 行頭の空白: ブロック外は消し、#Thumb の中は4文字下げる (name: のラベルは行頭)
+ * - 命令名・# の命令・#Thumb のオプション: commandCase の書き方。CSV にない命令の行は空白だけ直す
+ * - ラベルの参照: 定義 (#Org @name) の書き方。定義がなければそのまま
+ * - 引数の間は空白1つ。( ) の中の二項演算子の前後は空白1つ (括弧の外は空白を入れると引数が分かれるので詰める)
+ * - 16進: hexCase の書き方。#Raw は1バイトずつ空白で区切る
+ * - 行末のコメント: 空行で区切った段落ごとに位置を揃える
+ * - 行末の空白は消す。#Text・#Braille の中身と、書き誤りのある式・#Raw は書いたまま
+ */
+export function formatLines(lines: string[], commands: readonly CommandDef[], options: FormatOptions): string[] {
+    const infos = parseLines(lines);
+
+    const names = new Map<string, string>();
+    for (const def of commands) {
+        const key = def.name.trim().toLowerCase();
+        if (key && !names.has(key)) {
+            names.set(key, def.name.trim());
+        }
+    }
+    const nameOf = (canonical: string) => options.commandCase === "lower" ? canonical.toLowerCase() : canonical;
+    const commandName = (text: string) => {
+        const canonical = names.get(text.toLowerCase());
+        return canonical === undefined ? undefined : nameOf(canonical);
+    };
+
+    // ラベルの定義の書き方 (大文字と小文字は区別しない。最初の定義)
+    const labelNames = new Map<string, string>();
+    infos.forEach((info, line) => {
+        for (const token of labelTokens(info, line)) {
+            if (token.definition && LABEL_NAME.test(token.name) && !labelNames.has(token.name.toLowerCase())) {
+                labelNames.set(token.name.toLowerCase(), token.name);
+            }
+        }
+    });
+    const labelRef = (text: string) => "@" + (labelNames.get(text.slice(1).toLowerCase()) ?? text.slice(1));
+
+    const hex = (text: string) => {
+        if (options.hexCase === "preserve" || !/^0x[0-9a-f]+$/i.test(text)) {
+            return text;
+        }
+        const digits = text.slice(2);
+        return "0x" + (options.hexCase === "upper" ? digits.toUpperCase() : digits.toLowerCase());
+    };
+    const hexDigits = (text: string) => options.hexCase === "upper" ? text.toUpperCase()
+        : options.hexCase === "lower" ? text.toLowerCase() : text;
+
+    /** 引数1つ (数値・ラベル・式) */
+    const formatArg = (text: string): string => {
+        if (isExpression(text)) {
+            return formatExpr(text) ?? text;
+        }
+        if (text.startsWith("@")) {
+            return labelRef(text);
+        }
+        return hex(text);
+    };
+
+    /** 式 ((@f+4) → (@f + 4))。書き誤りがあれば undefined */
+    const formatExpr = (text: string): string | undefined => {
+        if (typeof parseArgExpr(text) === "string") {
+            return undefined;
+        }
+        let result = "";
+        let depth = 0;
+        let previous: string | null = null;   // 直前の字句
+        let i = 0;
+        while (i < text.length) {
+            const ch = text[i];
+            if (/\s/.test(ch)) {
+                i++;
+                continue;
+            }
+            let item: string;
+            if (EXPR_CHARS.includes(ch)) {
+                item = ch;
+                i++;
+            } else {
+                let j = i + 1;
+                while (j < text.length && !/\s/.test(text[j]) && !EXPR_CHARS.includes(text[j]) && text[j] !== "@") {
+                    j++;
+                }
+                item = text.slice(i, j);
+                i = j;
+            }
+            const binary = (item === "+" || item === "-" || item === "*")
+                && previous !== null && previous !== "(" && !"+-*".includes(previous);
+            if (item === "(") {
+                depth++;
+                result += item;
+            } else if (item === ")") {
+                depth--;
+                result += item;
+            } else if (binary) {
+                result += depth > 0 ? ` ${item} ` : item;
+            } else if (item === "+" || item === "-") {
+                result += item;   // 単項
+            } else {
+                result += item.startsWith("@") ? labelRef(item) : hex(item);
+            }
+            previous = item;
+        }
+        return result;
+    };
+
+    /** ブロック外の命令の行 (// より前) */
+    const formatCode = (info: LineInfo, code: string): string => {
+        const [first, ...args] = info.tokens;
+        const lower = first.text.toLowerCase();
+        const name = commandName(first.text);
+        if (name === undefined) {
+            return code.trim();
+        }
+        if (lower === "#raw") {
+            const bytes = args.map(t => t.text).join("");
+            if (bytes === "" || !/^[0-9a-f]+$/i.test(bytes) || bytes.length % 2 !== 0) {
+                return [name, ...args.map(t => t.text)].join(" ");
+            }
+            return `${name} ${hexDigits(bytes).match(/../g)!.join(" ")}`;
+        }
+        if (info.kind === "blockStart" && lower === "#thumb") {
+            const option = (text: string) => {
+                const canonical = THUMB_OPTIONS.find(o => o.toLowerCase() === text.toLowerCase());
+                return canonical === undefined ? text : nameOf(canonical);
+            };
+            return [name, ...args.map(t => option(t.text))].join(" ");
+        }
+        if (lower.startsWith("#")) {
+            // # の命令の引数は空白だけで区切るので、式には空白を入れない (#Org @name の定義はそのまま)
+            const formatted = args.map((token, index) =>
+                isExpression(token.text) || (lower === "#org" && index === 0 && token.text.startsWith("@")) ? token.text
+                    : token.text.startsWith("@") ? labelRef(token.text) : hex(token.text));
+            return [name, ...formatted].join(" ");
+        }
+        return [name, ...args.map(token => formatArg(token.text))].join(" ");
+    };
+
+    // #Thumb の中の行: コードの部分と、// または @ から後ろのコメント
+    const splitThumb = (raw: string): { code: string; comment: string } => {
+        const slash = raw.indexOf("//");
+        const before = slash === -1 ? raw : raw.slice(0, slash);
+        const statements = splitStatements(before);
+        const last = statements[statements.length - 1];
+        const at = last.start + last.text.length;
+        const commentStart = at < before.length ? at : slash === -1 ? raw.length : slash;
+        return { code: raw.slice(0, commentStart).trim(), comment: raw.slice(commentStart).trimEnd() };
+    };
+    const THUMB_LABEL = /^[\w.$]+:/;
+    const isPlainThumb = (code: string) => code !== "" && !code.includes(";") && !code.includes('"');
+    const isInstruction = (code: string) => isPlainThumb(code) && !THUMB_LABEL.test(code) && !code.startsWith(".");
+
+    // #Thumb のブロックごとの、命令名の幅
+    const mnemonicWidths = new Map<number, number>();   // ブロックの開始行 → 幅
+    let blockStart = -1;
+    infos.forEach((info, line) => {
+        if (info.kind === "blockStart" && info.block === "thumb") {
+            blockStart = line;
+            mnemonicWidths.set(line, 0);
+        } else if (info.kind === "blockContent" && info.block === "thumb") {
+            const { code } = splitThumb(lines[line]);
+            if (isInstruction(code)) {
+                const mnemonic = code.split(/\s+/)[0];
+                mnemonicWidths.set(blockStart, Math.max(mnemonicWidths.get(blockStart)!, mnemonic.length));
+            }
+        }
+    });
+
+    const formatted: FormattedLine[] = [];
+    blockStart = -1;
+    infos.forEach((info, line) => {
+        const raw = lines[line];
+        if (info.kind === "blockStart" && info.block === "thumb") {
+            blockStart = line;
+        }
+        if ((info.kind === "blockContent" || info.kind === "blockComment") && info.block !== "thumb") {
+            formatted.push({ code: "", comment: "", align: false, region: "none", raw });
+            return;
+        }
+        if (info.kind === "blockContent") {
+            const { code, comment } = splitThumb(raw);
+            if (code === "") {
+                formatted.push(comment === ""
+                    ? { code: "", comment: "", align: false, region: "none" }
+                    : { code: "", comment: THUMB_INDENT + comment, align: false, region: "thumb" });
+                return;
+            }
+            if (!isPlainThumb(code)) {
+                formatted.push({ code: (THUMB_LABEL.test(code) ? "" : THUMB_INDENT) + code, comment, align: false, region: "thumb" });
+                return;
+            }
+            const label = THUMB_LABEL.exec(code);
+            if (label) {
+                const rest = code.slice(label[0].length).trim();
+                formatted.push({ code: rest === "" ? label[0] : `${label[0]} ${rest}`, comment, align: true, region: "thumb" });
+                return;
+            }
+            const [mnemonic] = code.split(/\s+/, 1);
+            const operands = code.slice(mnemonic.length).trim();
+            const width = code.startsWith(".") ? 0 : mnemonicWidths.get(blockStart)!;
+            const head = operands === "" ? mnemonic : `${mnemonic.padEnd(width)} ${operands}`;
+            formatted.push({ code: THUMB_INDENT + head, comment, align: true, region: "thumb" });
+            return;
+        }
+        const code = stripComment(raw);
+        const comment = raw.slice(code.length).trimEnd();
+        if (info.tokens.length === 0) {
+            // 空行・コメントだけの行
+            formatted.push({ code: "", comment: comment.trim(), align: false, region: comment === "" ? "none" : "code" });
+            return;
+        }
+        formatted.push({ code: formatCode(info, code), comment, align: true, region: "code" });
+    });
+
+    // 行末のコメントの位置を、段落 (空行・#Text の中身・ブロックの出入りで区切る) ごとに揃える
+    let groupStart = 0;
+    const flush = (end: number) => {
+        const group = formatted.slice(groupStart, end).filter(f => f.align && f.code !== "" && f.comment !== "");
+        const column = Math.max(0, ...group.map(f => displayWidth(f.code))) + 1;
+        for (const f of group) {
+            f.code += " ".repeat(column - displayWidth(f.code));
+        }
+        groupStart = end;
+    };
+    formatted.forEach((f, i) => {
+        if (i > 0 && (f.region === "none" || f.region !== formatted[i - 1].region)) {
+            flush(i);
+        }
+    });
+    flush(formatted.length);
+
+    return formatted.map(f => f.raw !== undefined ? f.raw
+        : f.code === "" ? f.comment
+            : f.comment === "" ? f.code.trimEnd() : `${f.code.trimEnd() === f.code ? f.code + " " : f.code}${f.comment}`);
+}
+
+/** 末尾の空行を除き、最後を改行1つにする (行の配列の最後の "" が改行) */
+export function trimTrailingBlankLines(lines: string[]): string[] {
+    let end = lines.length;
+    while (end > 0 && lines[end - 1] === "") {
+        end--;
+    }
+    return end === 0 ? [""] : [...lines.slice(0, end), ""];
+}

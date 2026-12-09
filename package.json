@@ -34,6 +34,20 @@
           "type": "boolean",
           "default": true,
           "description": "説明に「（非推奨）」とある命令・文字・点字を警告する"
+        },
+        "gen3script.format.commandCase": {
+          "type": "string",
+          "enum": ["csv", "lower"],
+          "enumDescriptions": ["commands.csv の書き方 (MsgBox・#Org)", "すべて小文字 (msgbox・#org)"],
+          "default": "csv",
+          "description": "整形での命令名と # の命令の書き方"
+        },
+        "gen3script.format.hexCase": {
+          "type": "string",
+          "enum": ["upper", "lower", "preserve"],
+          "enumDescriptions": ["大文字 (0x3C)", "小文字 (0x3c)", "書いたまま"],
+          "default": "upper",
+          "description": "整形での16進の数字の書き方 (#Raw も)"
         }
       }
     },

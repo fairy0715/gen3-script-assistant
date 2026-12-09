@@ -10,6 +10,7 @@ import {
     checkDeprecated,
     checkArgs, parseArgsSpec, assignArgTypes, checkCommandsCsv, formatCsvProblem,
     labelHoverAt, labelAt, labelLocations, labelSymbols, renameLabelEdits, foldingRanges, signatureAt,
+    formatLines, trimTrailingBlankLines, FormatOptions,
 } from '../core';
 
 const COMMANDS = new Set(["#org", "#static", "#text", "#endtext", "#braille", "#endbraille",
@@ -1349,5 +1350,150 @@ suite('構文定義 (A3: 数値の色・2-7: #Thumb の色)', () => {
         assert.deepStrictEqual(firstWords(".word 0x1234"), [".word"]);
         assert.deepStrictEqual(firstWords("loop: push {lr}"), ["loop", "push"]);   // ラベルの規則が先に一致する
         assert.deepStrictEqual([...("loop: push {lr}").matchAll(toRegExp(label.match))].map(m => m[1]), ["loop"]);
+    });
+});
+
+suite('formatLines (整形)', () => {
+    const DEFS: CommandDef[] = ["#Static", "#Org", "#Raw", "#Text", "#EndText", "#Braille", "#EndBraille", "#Thumb", "#EndThumb",
+        "Lock", "FacePlayer", "MsgBox", "CheckFlag", "If", "CallAsm", "Release", "End", "Wait", "SetVirtualAddress"]
+        .map(name => ({ name }));
+    const fmt = (lines: string[], options: Partial<FormatOptions> = {}) =>
+        formatLines(lines, DEFS, { commandCase: "csv", hexCase: "upper", ...options });
+
+    test('行頭・行末の空白を消し、命令名と # の命令を CSV の書き方にする', () => {
+        assert.deepStrictEqual(fmt(["  #static 0x08800000  ", "\t#org @main", "  msgbox   @main   0x06 ", "   // メモ  "]),
+            ["#Static 0x08800000", "#Org @main", "MsgBox @main 0x06", "// メモ"]);
+    });
+
+    test('commandCase: lower はすべて小文字 (#Thumb のオプションも)', () => {
+        assert.deepStrictEqual(fmt(["#Org @a", "MsgBox @a 0x06", "#Thumb NOFF", "#EndThumb"], { commandCase: "lower" }),
+            ["#org @a", "msgbox @a 0x06", "#thumb noff", "#endthumb"]);
+        assert.deepStrictEqual(fmt(["#thumb noff noalign", "#endthumb"]), ["#Thumb NoFF NoAlign", "#EndThumb"]);
+    });
+
+    test('CSV にない命令は名前を書いたままにし、空白だけ直す', () => {
+        assert.deepStrictEqual(fmt(["  unknownCmd   0x3c  "]), ["unknownCmd   0x3c"]);
+    });
+
+    test('ラベルの参照を定義の書き方にそろえる (定義のないラベルはそのまま)', () => {
+        assert.deepStrictEqual(fmt(["#Org @Main", "If 0x01 @MAIN", "CallAsm (@main + 4)", "If 0x01 @Nowhere", "#Org @MAIN"]),
+            ["#Org @Main", "If 0x01 @Main", "CallAsm (@Main + 4)", "If 0x01 @Nowhere", "#Org @MAIN"]);
+    });
+
+    test('式: ( ) の中の演算子の前後に空白1つ。括弧の外・単項・書き誤りは詰めたまま', () => {
+        assert.deepStrictEqual(fmt([
+            "CallAsm ( @f+4 )",
+            "SetVirtualAddress (0x02000061+@r-@m)",
+            "Wait 2*30",
+            "Wait (1+2)*3",
+            "Wait (-1 - -2)",
+            "Wait (1+",
+            "Wait (1+))",
+        ]), [
+            "CallAsm (@f + 4)",
+            "SetVirtualAddress (0x02000061 + @r - @m)",
+            "Wait 2*30",
+            "Wait (1 + 2)*3",
+            "Wait (-1 - -2)",
+            "Wait (1+",
+            "Wait (1+))",
+        ]);
+    });
+
+    test('# の命令の引数の式は書いたまま', () => {
+        assert.deepStrictEqual(fmt(["#org 0x08000000+4"]), ["#Org 0x08000000+4"]);
+    });
+
+    test('hexCase: upper / lower / preserve と #Raw', () => {
+        const lines = ["#Org 0x0800abcd", "MsgBox @a 0X3c", "Wait (0xff + 10)", "#raw 0aff 1", "#raw 0a ff12"];
+        assert.deepStrictEqual(fmt(lines), ["#Org 0x0800ABCD", "MsgBox @a 0x3C", "Wait (0xFF + 10)", "#Raw 0aff 1", "#Raw 0A FF 12"]);
+        assert.deepStrictEqual(fmt(lines, { hexCase: "lower" }),
+            ["#Org 0x0800abcd", "MsgBox @a 0x3c", "Wait (0xff + 10)", "#Raw 0aff 1", "#Raw 0a ff 12"]);
+        assert.deepStrictEqual(fmt(lines, { hexCase: "preserve" }),
+            ["#Org 0x0800abcd", "MsgBox @a 0X3c", "Wait (0xff + 10)", "#Raw 0aff 1", "#Raw 0a ff 12"]);
+    });
+
+    test('行末のコメントを、空行で区切った段落ごとに揃える', () => {
+        assert.deepStrictEqual(fmt([
+            "Lock // a",
+            "// コメントだけ",
+            "FacePlayer   // b",
+            "Release",
+            "",
+            "End // c",
+        ]), [
+            "Lock       // a",
+            "// コメントだけ",
+            "FacePlayer // b",
+            "Release",
+            "",
+            "End // c",
+        ]);
+    });
+
+    test('#Text・#Braille の中身は触らず、段落の区切りにする', () => {
+        const lines = [
+            "#org @t // ラベル",
+            "  #text   // 開始",
+            "  前後の空白  ",
+            "   // コメント  ",
+            "#endtext // 終わり",
+            "#Braille",
+            " a ",
+            "#EndBraille",
+        ];
+        assert.deepStrictEqual(fmt(lines), [
+            "#Org @t // ラベル",
+            "#Text   // 開始",
+            "  前後の空白  ",
+            "   // コメント  ",
+            "#EndText // 終わり",
+            "#Braille",
+            " a ",
+            "#EndBraille",
+        ]);
+    });
+
+    test('#Thumb の中: 4文字下げ、命令名の後ろとコメントを揃える。ラベルは行頭', () => {
+        assert.deepStrictEqual(fmt([
+            "#Thumb",
+            ".syntax unified @ 文法",
+            "push {lr}",
+            "  ldr r0, =0x020375d8 @ 変数",
+            "movs r1, #1 // 1",
+            "loop:",
+            "  lits:   .word 0x1234",
+            "",
+            "@ コメントだけ",
+            "pop {r0} ; bx r0",
+            "bx r0",
+            "#EndThumb",
+        ]), [
+            "#Thumb",
+            "    .syntax unified      @ 文法",
+            "    push {lr}",
+            "    ldr  r0, =0x020375d8 @ 変数",
+            "    movs r1, #1          // 1",
+            "loop:",
+            "lits: .word 0x1234",
+            "",
+            "    @ コメントだけ",
+            "    pop {r0} ; bx r0",
+            "    bx   r0",
+            "#EndThumb",
+        ]);
+    });
+
+    test('空行は増減しない。2回整形しても同じ', () => {
+        const lines = ["", "#Org @a", "", "", "  msgbox @a 0x6  // x", "end", ""];
+        const once = fmt(lines);
+        assert.strictEqual(once.length, lines.length);
+        assert.deepStrictEqual(fmt(once), once);
+    });
+
+    test('trimTrailingBlankLines: 末尾の空行を除き、最後を改行1つにする', () => {
+        assert.deepStrictEqual(trimTrailingBlankLines(["End", "", ""]), ["End", ""]);
+        assert.deepStrictEqual(trimTrailingBlankLines(["End"]), ["End", ""]);
+        assert.deepStrictEqual(trimTrailingBlankLines(["", ""]), [""]);
     });
 });

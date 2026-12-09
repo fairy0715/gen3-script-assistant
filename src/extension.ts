@@ -11,6 +11,7 @@ import { registerBlockAutoClose } from './autoClose';
 import { registerNavigationProviders } from './navigation';
 import { registerFoldingProvider } from './folding';
 import { registerSignatureHelpProvider } from './signatureHelp';
+import { registerFormattingProviders } from './formatting';
 
 // ===============================
 // activate
@@ -42,6 +43,7 @@ export async function activate(context: vscode.ExtensionContext) {
     registerNavigationProviders(context);
     registerFoldingProvider(context);
     registerSignatureHelpProvider(context, store);
+    registerFormattingProviders(context, store);
     registerConfigWatcher(context, store);
 
     // commands.csv と文字表・点字表を読み込む (未設定ならコンパイラのフォルダの設定を促す)
