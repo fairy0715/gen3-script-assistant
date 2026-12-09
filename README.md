@@ -1,6 +1,6 @@
 # gen3-script-assistant
 
-ポケモン第三世代 (RSEm/FRLG) 用のスクリプトを快適に作成するための VS Code 拡張機能です  
+ポケモン第三世代 (RSEm/FRLG) 用のスクリプトを書くための VS Code 拡張機能です  
 命令の補完、ホバーでの説明、シンタックスハイライトなどの機能があります  
 [gen3-script-compiler](https://github.com/fairy0715/gen3-script-compiler) との併用を想定しています
 
