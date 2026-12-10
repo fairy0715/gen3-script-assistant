@@ -691,6 +691,7 @@ export interface Problem {
     line: number;
     start: number;
     end: number;
+    endLine?: number;   // 範囲が複数の行にまたがるときの終わりの行 (省略すると line と同じ)
     message: string;
     severity: Severity;
 }
@@ -821,6 +822,162 @@ export function checkBlocks(infos: LineInfo[]): Problem[] {
             severity: "error",
             message: "#Static・#RamScript・#Dynamic のどれかが必要です (出力先を決める命令。スクリプトの最初に書きます)",
         });
+    }
+    return problems;
+}
+
+/** \/ (エスケープした "/") を除いて、最初の // の位置を返す。見つからなければ -1 */
+function findUnescapedDoubleSlash(line: string): number {
+    for (let k = 0; k < line.length - 1; k++) {
+        if (line[k] === "\\" && line[k + 1] === "/") {
+            k++;
+            continue;
+        }
+        if (line[k] === "/" && line[k + 1] === "/") {
+            return k;
+        }
+    }
+    return -1;
+}
+
+/**
+ * #Text / #Braille ブロック内の行の途中の // を警告する。
+ * コンパイラはブロック内では「行頭 (空白を除く) が // の行」だけをコメントにし、
+ * 行の途中の // は文字 "/" として出力する。コメントのつもりで書いた場合に気づけるようにする
+ */
+export function checkInlineSlashes(lines: string[], infos: LineInfo[]): Problem[] {
+    const problems: Problem[] = [];
+    infos.forEach((info, line) => {
+        if (info.kind !== "blockContent" || info.block === "thumb") {
+            return;
+        }
+        const raw = lines[line];
+        const index = findUnescapedDoubleSlash(raw);
+        if (index !== -1) {
+            problems.push({
+                line, start: index, end: raw.length, severity: "warning",
+                message: `#${info.block === "text" ? "Text" : "Braille"} ブロック内では、行の途中の // はコメントになりません。` +
+                    `文字 "/" として出力されます (コメントにするには行頭に // を書いてください)`,
+            });
+        }
+    });
+    return problems;
+}
+
+/**
+ * 16進の数字の並びを調べる。コンパイラと同じ規則: 空白は読み飛ばし、空・16進以外の文字・奇数桁はエラー。
+ * 問題がなければ null、あればその理由を返す
+ */
+function checkHexDigits(hex: string): string | null {
+    const digits = hex.replace(/\s/g, "");
+    if (digits === "") {
+        return "16進が書かれていません";
+    }
+    const bad = /[^0-9A-Fa-f]/.exec(digits);
+    if (bad) {
+        return `"${bad[0]}" は16進の数字ではありません`;
+    }
+    if (digits.length % 2 !== 0) {
+        return `16進の桁数が奇数です (${digits.length}桁)。1バイトは2桁で書いてください`;
+    }
+    return null;
+}
+
+/**
+ * 16進の書き方の誤りを調べる。どれもコンパイラがエラーで止まるもの:
+ * - #Text / #Braille の中の \xAB と {ABCD}。コンパイラは行をつなげて変換するので、{ } は行をまたいでもよい
+ *   (閉じていないブロックも、書いてある分は調べる)
+ * - #Raw の引数 (つなげて16進として読む)
+ */
+export function checkHexNotation(lines: string[], infos: LineInfo[]): Problem[] {
+    const problems: Problem[] = [];
+    // ブロック内の行 (コメント行を除く)
+    let segments: { line: number; text: string }[] = [];
+
+    // つなげた文字列の位置 → 行・列
+    const toPosition = (pos: number): { line: number; character: number } => {
+        for (const segment of segments) {
+            if (pos < segment.text.length) {
+                return { line: segment.line, character: pos };
+            }
+            pos -= segment.text.length;
+        }
+        const last = segments[segments.length - 1];
+        return { line: last.line, character: last.text.length };
+    };
+    // つなげた文字列の [start, end) の範囲のエラー
+    const errorAt = (start: number, end: number, message: string): Problem => {
+        const from = toPosition(start);
+        const to = toPosition(end - 1);
+        return { line: from.line, start: from.character, endLine: to.line, end: to.character + 1, severity: "error", message };
+    };
+
+    const checkSegments = () => {
+        const text = segments.map(segment => segment.text).join("");
+        let i = 0;
+        while (i < text.length) {
+            if (text.startsWith("\\x", i)) {
+                const digits = text.slice(i + 2, i + 4);
+                if (digits.length < 2 || /[^0-9A-Fa-f]/.test(digits)) {
+                    problems.push(errorAt(i, Math.min(i + 4, text.length), "\\x のあとには2桁の16進を書いてください (例: \\x0A)"));
+                    i += 2;
+                    continue;
+                }
+                i += 4;
+                continue;
+            }
+            if (text[i] === "{") {
+                const close = text.indexOf("}", i);
+                if (close === -1) {
+                    problems.push(errorAt(i, i + 1, "{ が閉じていません (} がありません)"));
+                    break;
+                }
+                const problem = checkHexDigits(text.slice(i + 1, close));
+                if (problem) {
+                    problems.push(errorAt(i, close + 1, `{ } の中の16進が正しくありません: ${problem}`));
+                }
+                i = close + 1;
+                continue;
+            }
+            i++;
+        }
+        segments = [];
+    };
+
+    infos.forEach((info, line) => {
+        if (info.block === "thumb") {
+            return;
+        }
+        if (info.kind === "blockContent") {
+            if (lines[line].length > 0) {
+                segments.push({ line, text: lines[line] });
+            }
+        } else if (info.kind === "blockEnd") {
+            checkSegments();
+        } else if (info.kind === "code" && info.tokens[0].text.toLowerCase() === "#raw") {
+            // #Raw の引数はつなげて16進として読む (コンパイラと同じ)
+            const code = stripComment(lines[line]);
+            const nameStart = info.tokens[0].start;
+            const nameEnd = nameStart + "#raw".length;
+            const args = code.slice(nameEnd);
+            const problem = checkHexDigits(args);
+            if (problem) {
+                const argsStart = args.search(/\S/);
+                problems.push({
+                    line,
+                    start: argsStart === -1 ? nameStart : nameEnd + argsStart,
+                    end: argsStart === -1 ? nameEnd : nameEnd + args.trimEnd().length,
+                    severity: "error",
+                    message: `#Raw の16進が正しくありません: ${problem}` +
+                        (/0x/i.test(args) ? " (#Raw では 0x を付けずに書きます)" : ""),
+                });
+            }
+        }
+    });
+
+    // 閉じていないブロックも、書いてある分は確かめる
+    if (segments.length > 0) {
+        checkSegments();
     }
     return problems;
 }

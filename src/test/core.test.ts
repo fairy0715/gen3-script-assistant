@@ -4,7 +4,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-    parseLines, checkLabels, checkThumb, checkUnknownCommands, checkBlocks, findCommandSpans, parseCommandsCsv, debounceByKey, Problem,
+    parseLines, checkLabels, checkThumb, checkUnknownCommands, checkBlocks, checkInlineSlashes, checkHexNotation, findCommandSpans, parseCommandsCsv, debounceByKey, Problem,
     hoverToMarkdown,
     completionPlace, completionCommands, CommandDef, parseCharTableCsv, checkCharTableCsv, tableEntryAt, CharTables,
     checkDeprecated,
@@ -129,6 +129,39 @@ suite('checkBlocks (ブロックと出力先の命令の書き間違い)', () =>
     test('#Static・#RamScript・#Dynamic がなければ、最初の命令の行に出す', () => {
         assert.deepStrictEqual(check(["// c", "  Lock", "End"]),
             [[1, 2, 6, "#Static・#RamScript・#Dynamic のどれかが必要です (出力先を決める命令。スクリプトの最初に書きます)"]]);
+    });
+});
+
+suite('checkInlineSlashes・checkHexNotation (#Text / #Braille の中の // と、16進の書き方)', () => {
+    /** [重さ, 開始の行, 開始の列, 終わりの行, 終わりの列, メッセージ] */
+    const check = (fn: typeof checkInlineSlashes, doc: string[]) =>
+        fn(doc, parseLines(doc)).map(p => [p.severity, p.line, p.start, p.endLine ?? p.line, p.end, p.message]);
+    const slashMessage = (block: string) => `#${block} ブロック内では、行の途中の // はコメントになりません。` +
+        `文字 "/" として出力されます (コメントにするには行頭に // を書いてください)`;
+
+    test('#Text / #Braille の中の行の途中の // は警告。行頭の // と \\/\\/、#Thumb の中はよい', () => {
+        assert.deepStrictEqual(check(checkInlineSlashes, [
+            "#Text", "あ//い", "// c", "a\\/\\/b", "#EndText", "#Braille", "x//", "#EndBraille", "#Thumb", "bx lr // c", "#EndThumb",
+        ]), [
+            ["warning", 1, 1, 1, 4, slashMessage("Text")],
+            ["warning", 6, 1, 6, 3, slashMessage("Braille")],
+        ]);
+    });
+
+    test('16進の誤り: {ABC}・\\xZZ・行をまたぐ { }・#Raw・閉じていないブロック。#Thumb の中は調べない', () => {
+        const odd = "{ } の中の16進が正しくありません: 16進の桁数が奇数です (3桁)。1バイトは2桁で書いてください";
+        assert.deepStrictEqual(check(checkHexNotation, [
+            "#Static 0x08000000", "#Text", "{0A}\\x0A", "{ABC}", "\\xZZ", "{0", "AB}", "#EndText",
+            "#Raw 01 02", "#Raw GG", "#Raw 0x12", "#Raw // c", "#Thumb", "{ABC}", "#EndThumb", "#Braille", "{0",
+        ]), [
+            ["error", 3, 0, 3, 5, odd],
+            ["error", 4, 0, 4, 4, "\\x のあとには2桁の16進を書いてください (例: \\x0A)"],
+            ["error", 5, 0, 6, 3, odd],   // { } は行をまたいでもよいので、つなげて調べる
+            ["error", 9, 5, 9, 7, "#Raw の16進が正しくありません: \"G\" は16進の数字ではありません"],
+            ["error", 10, 5, 10, 9, "#Raw の16進が正しくありません: \"x\" は16進の数字ではありません (#Raw では 0x を付けずに書きます)"],
+            ["error", 11, 0, 11, 4, "#Raw の16進が正しくありません: 16進が書かれていません"],
+            ["error", 16, 0, 16, 1, "{ が閉じていません (} がありません)"],
+        ]);
     });
 });
 
