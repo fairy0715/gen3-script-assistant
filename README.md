@@ -40,12 +40,12 @@
 
 - CSV を直したのに反映されない: CSV は保存すると自動で読み込み直します。手動ではコマンドパレットの「Gen3 Script: Reload CSV Files」を実行します
 - すべての命令が「ない命令」になる: commands.csv の見出しの行が `name,opcode,args,detail,hover` になっているか確かめてください
-- CSV の誤りは、CSV のその行の診断として「問題」パネルに出ます (出力パネル「Gen3 Script」にも記録します)。CSV の書き方は [data/README.md](https://github.com/fairy0715/gen3-script-compiler/blob/main/data/README.md) を参照してください
+- CSV の誤りは、CSV のその行の診断として「問題」パネルに出ます (出力パネル「Gen3 Script」にも記録します)。CSV の書き方は、gen3-script-compiler の README の [CSV の書き方](https://github.com/fairy0715/gen3-script-compiler/blob/main/README.md#csv-の書き方) を参照してください
 
 ## スクリプトの書き方
 
 - 例: [sample.g3s](https://github.com/fairy0715/gen3-script-compiler/blob/main/sample.g3s)
-- 文法: [docs/syntax.md](https://github.com/fairy0715/gen3-script-compiler/blob/main/docs/syntax.md)
+- 文法: [スクリプトの書き方](https://github.com/fairy0715/gen3-script-compiler/blob/main/README.md#スクリプトの書き方)
 
 ## 実装予定
 
