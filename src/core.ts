@@ -1296,7 +1296,7 @@ export function checkLabels(infos: LineInfo[]): Problem[] {
 // 命令の引数 (commands.csv の args 列)
 // ===============================
 
-/** 引数の型 (コンパイラの ARG_TYPES と同じ。書き方はコンパイラの README) */
+/** 引数の型 (コンパイラの ARG_TYPES と同じ。書き方はコンパイラの data/README.md) */
 const ARG_TYPES = ["1", "2", "4", "A", "V", "F", "B"];
 /** ラベルを書ける型 */
 const LABEL_ARG_TYPES = ["A", "V", "F"];
