@@ -5,6 +5,7 @@
   "description": "Editing tools and syntax support for Gen3 Script.",
   "icon": "images/icon.png",
   "version": "0.1.0",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/fairy0715/gen3-script-assistant.git"
