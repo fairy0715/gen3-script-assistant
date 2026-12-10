@@ -79,11 +79,6 @@
   設定 `gen3script.warnDeprecated` で切り替えられます (既定はオン)
 - 規則は gen3-script-compiler と同じです (ラベルは大文字と小文字を区別しません)
 
-## 開発
-
-`npm run test:unit` で、行の解析とラベルの診断 (`src/core.ts`) の単体テストを実行します  
-`npm test` で、テスト用の VS Code を起動して補完・ホバー・色分け・診断・CSV の読み込みを確かめます (初回は VS Code をダウンロードします)
-
 ## 要件
 
 [gen3-script-compiler](https://github.com/fairy0715/gen3-script-compiler) が必要です (`data` フォルダの命令・文字表・点字表の CSV を読みます)  
