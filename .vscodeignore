@@ -5,8 +5,7 @@
 .vscode-test/
 src/
 test/
-docs/**
-!docs/features.md
+docs/
 *.ts
 *.map
 tsconfig.json
