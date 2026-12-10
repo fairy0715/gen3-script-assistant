@@ -6,7 +6,7 @@
 
 ## はじめかた
 
-1. [gen3-script-compiler](https://github.com/fairy0715/gen3-script-compiler) を用意する (`data` フォルダの命令・文字表・点字表の CSV を読みます)
+1. [gen3-script-compiler](https://github.com/fairy0715/gen3-script-compiler) を用意する (拡張機能は、その `data` フォルダの命令・文字表・点字表の CSV を読みます)
 2. [Release](https://github.com/fairy0715/gen3-script-assistant/releases) から .vsix ファイルをダウンロードし、コマンドパレット (Ctrl+Shift+P) の `Extensions: Install from VSIX…` でインストールする
 3. 設定 `gen3script.compilerPath` に gen3-script-compiler のフォルダを指定する  
    例: `C:\Users\user\gen3-script-compiler`  
@@ -18,7 +18,7 @@
 - ホバー: 命令の説明、文字・点字のバイト列、ラベルの定義の中身を表示します
 - シグネチャヘルプ: 命令の後ろで空白を打つと、書き方と今書いている引数の型を表示します
 - ラベル: 定義へ移動 (F12)、参照の検索 (Shift+F12)、名前の一括変更 (F2)、アウトライン (Ctrl+Shift+O)
-- 診断: ない命令、引数の誤り、閉じていないブロック、未定義のラベル、GBA で使えない Thumb 命令などを「問題」パネルに出します
+- 診断: commands.csv にない命令、引数の誤り、閉じていないブロック、未定義のラベル、GBA で使えない Thumb 命令などを「問題」パネルに出します
 - 整形: `Shift+Alt+F` で .g3s を整えます。整形の前後で、コンパイルの結果は変わりません
 - 折りたたみ・ハイライト: `#Text`・`#Braille`・`#Thumb` のブロックと `#Org` ごとの区間を畳めます。`#Thumb` の中は Thumb アセンブリとして色を付けます
 
@@ -41,7 +41,7 @@
 
 - 命令の詳細な説明を表示
 - `#Text` / `#Braille` の中では、`[Player]`・`\n`・`[数符]` などの説明とバイト列を表示
-- 命令の引数のラベル (`MsgBox @msg 2` の `@msg`。式の中のラベルも) に、定義した行の番号と、その後の中身を書いたまま表示  
+- 命令の引数のラベル (`Msg @msg` の `@msg`。式の中のラベルも) に、定義した行の番号と、その後の中身を書いたまま表示  
   (`#Text` / `#Braille` / `#Thumb` ならブロックの最後まで、中身は10行まで。スクリプトなら次の `#Org` かブロックの前までの命令を5行まで)
 
 ### ラベルの移動・検索・名前の変更
@@ -125,7 +125,7 @@ commands.csv の誤りは、CSV のその行の診断として「問題」パネ
 
 - CSV を直したのに反映されない: CSV は保存すると自動で読み込み直します。手動ではコマンドパレットの「Gen3 Script: Reload CSV Files」を実行します
 - すべての命令が「ない命令」になる: commands.csv の見出しの行が `name,opcode,args,detail,hover` になっているか確かめてください
-- CSV の誤りは、CSV のその行の診断として「問題」パネルに出ます (出力パネル「Gen3 Script」にも記録します)。CSV の書き方は、gen3-script-compiler の README の [CSV の書き方](https://github.com/fairy0715/gen3-script-compiler/blob/main/README.md#csv-の書き方) を参照してください
+- CSV の誤りは、CSV のその行の診断として「問題」パネルに出ます (出力パネル「Gen3 Script」にも記録します)。CSV の書き方は gen3-script-compiler の README の [CSV の書き方](https://github.com/fairy0715/gen3-script-compiler/blob/main/README.md#csv-の書き方) を参照してください
 
 ## スクリプトの書き方
 
