@@ -12,6 +12,7 @@ import { documentLines } from './documentLines';
 // 命令の行では命令だけ、#Text / #Braille の中では文字表・点字表の detail のある文字 ([Player]・\n・[数符] など) と
 // ブロックを閉じる命令だけを出す。コメントの中では出さない
 // 命令の行では、設定で選んだ別名の表の別名も出す。選ぶと commands.csv の命令名を入れる (スクリプトには別名を残さない)
+// 中身に合った名前 (aliases_fix.csv) は設定 gen3script.fixNames で、出さない・選ぶと今の名前を入れる・その名前を入れる、を選ぶ
 export function registerCompletionProvider(context: vscode.ExtensionContext, store: CommandStore) {
     context.subscriptions.push(
         vscode.languages.registerCompletionItemProvider(
@@ -63,8 +64,19 @@ export function registerCompletionProvider(context: vscode.ExtensionContext, sto
                         return item;
                     });
 
-                    // 別名: 右に入れる命令名を出し、detail は元の命令と同じ (別名は記号で始まらない)
+                    // 別名: 右に今の命令名を出し、detail は元の命令と同じ (別名は記号で始まらない)
                     if (place === "code" && typedSymbol === "") {
+                        const fixNames = vscode.workspace.getConfiguration("gen3script", document).get<string>("fixNames", "off");
+                        if (fixNames === "insertCurrent" || fixNames === "insertFix") {
+                            for (const alias of store.fixNames) {
+                                const item = new vscode.CompletionItem(
+                                    { label: alias.name, description: alias.command.name }, vscode.CompletionItemKind.Function);
+                                item.filterText = alias.name;
+                                item.insertText = fixNames === "insertFix" ? alias.name : alias.command.name;
+                                item.detail = alias.command.detail;
+                                items.push(item);
+                            }
+                        }
                         for (const alias of store.aliases) {
                             const item = new vscode.CompletionItem(
                                 { label: alias.name, description: alias.command.name }, vscode.CompletionItemKind.Function);

@@ -9,7 +9,7 @@ import {
     completionPlace, completionCommands, CommandDef, parseCharTableCsv, checkCharTableCsv, tableEntryAt, CharTables,
     checkDeprecated,
     checkArgs, checkAsserts, parseArgsSpec, assignArgTypes, checkCommandsCsv, formatCsvProblem,
-    parseAliasCsv, commandsByName,
+    parseAliasCsv, commandsByName, aliasCommands,
     labelHoverAt, labelAt, labelLocations, labelSymbols, renameLabelEdits, foldingRanges, signatureAt,
     formatLines, trimTrailingBlankLines, FormatOptions,
 } from '../core';
@@ -232,10 +232,43 @@ suite('parseAliasCsv (別名の表)', () => {
             this.skip();
         }
         const all = commandsByName(parseCommandsCsv(fs.readFileSync(path.join(dataDir, "commands.csv"), "utf8")));
-        const result = parseAliasCsv(fs.readFileSync(path.join(dataDir, "aliases_xse.csv"), "utf8"), all);
+        // aliases_fix.csv の名前は aliases_xse.csv に書かない (拡張機能は fix の表を先に読む)
+        const fix = parseAliasCsv(fs.readFileSync(path.join(dataDir, "aliases_fix.csv"), "utf8"), all);
+        assert.deepStrictEqual(fix.problems, []);
+        assert.deepStrictEqual(fix.aliases.find(a => a.name === "TextColor")?.command.name, "SetFont");
+        const result = parseAliasCsv(fs.readFileSync(path.join(dataDir, "aliases_xse.csv"), "utf8"), all,
+            new Set(fix.aliases.map(a => a.name.toLowerCase())));
         assert.deepStrictEqual(result.problems, []);
-        assert.ok(result.aliases.length > 100);
+        assert.ok(result.aliases.length >= 100);
         assert.deepStrictEqual(result.aliases.find(a => a.name === "compare")?.command.name, "CmpVar");
+    });
+});
+
+suite('aliasCommands (中身に合った名前の命令)', () => {
+    const commands = parseCommandsCsv("name,opcode,args,detail,hover\n" +
+        "SetFont,C7,(1),文字の色,\"**SetFont** (nn)\\n文字の色を変える\"\n" +
+        "TestDecoration,4D,2,持っているか,\"[va va]\\nSetFont とは別\"\n");
+    const [textColor, hasDecoration] = aliasCommands([
+        { name: "TextColor", command: commands[0] }, { name: "CheckHasDecoration", command: commands[1] }]);
+
+    test('name だけを替え、hover の1行目の命令名も替える (2行目からと、名前で始まらない hover は替えない)', () => {
+        assert.deepStrictEqual(textColor, { ...commands[0], name: "TextColor", hover: "**TextColor** (nn)\\n文字の色を変える" });
+        assert.deepStrictEqual(hasDecoration, { ...commands[1], name: "CheckHasDecoration" });
+    });
+
+    test('シグネチャヘルプは書いた名前の書き方を出す', () => {
+        const all = commandsByName([...commands, textColor]);
+        const info = signatureAt(["TextColor "], 0, 10, name => all.get(name.toLowerCase()));
+        assert.strictEqual(info?.label, "TextColor (nn)");
+        assert.strictEqual(info?.activeParameter, 0);
+    });
+
+    test('引数の検査は元の命令と同じ。整形は書いた名前のまま (大文字と小文字だけをそろえる)', () => {
+        const all = [...commands, textColor, hasDecoration];
+        const infos = parseLines(["checkhasdecoration", "TextColor 1 2"]);
+        assert.deepStrictEqual(checkArgs(infos, all).map(p => p.line), [0, 1]);
+        assert.deepStrictEqual(formatLines(["textcolor 1", "setfont 1"], all, { commandCase: "csv", hexCase: "upper", alignComments: true }),
+            ["TextColor 1", "SetFont 1"]);
     });
 });
 

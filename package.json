@@ -38,7 +38,18 @@
             "type": "string"
           },
           "default": [],
-          "markdownDescription": "補完に出す別名の表。gen3-script-compiler の `data` フォルダの `aliases_<名前>.csv` の `<名前>` を書く (例: `xse`)。別名を選ぶと commands.csv の命令名が入る"
+          "markdownDescription": "補完に出す別名の表。gen3-script-compiler の `data` フォルダの `aliases_<名前>.csv` の `<名前>` を書く (例: `xse`)。別名を選ぶと commands.csv の命令名が入る。`fix` (中身に合った名前) は設定 `gen3script.fixNames` で選ぶ"
+        },
+        "gen3script.fixNames": {
+          "type": "string",
+          "enum": ["off", "insertCurrent", "insertFix"],
+          "enumDescriptions": [
+            "補完に出さない",
+            "補完に出し、選ぶと今の名前 (SetFont など) を入れる",
+            "補完に出し、選ぶと中身に合った名前 (TextColor など) を入れる"
+          ],
+          "default": "off",
+          "markdownDescription": "中身と合わない命令名に足した、中身に合った名前 (gen3-script-compiler の `data/aliases_fix.csv`。`SetFont` の `TextColor` など) の補完。中身に合った名前は、この設定によらずコンパイラと同じく今の名前と同じように使える"
         },
         "gen3script.format.commandCase": {
           "type": "string",

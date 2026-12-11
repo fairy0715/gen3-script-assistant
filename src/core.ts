@@ -362,7 +362,7 @@ export function checkCharTableCsv(text: string): CsvProblem[] {
 }
 
 // ===============================
-// 別名の表 (aliases_<名前>.csv。拡張機能だけが読む)
+// 別名の表 (aliases_<名前>.csv。aliases_fix.csv のほかは拡張機能だけが読む)
 // ===============================
 
 /** 別名の表の決まった形の見出しの行と、なければいけない列 */
@@ -430,6 +430,22 @@ export function parseAliasCsv(text: string, commands: ReadonlyMap<string, Comman
         }
     });
     return { aliases, problems };
+}
+
+/** 中身に合った名前の表 (aliases_fix.csv)。コンパイラも読むので、設定によらず読み、今の名前と同じように扱う */
+export const FIX_ALIAS_TABLE = "fix";
+
+/**
+ * 別名を、元の命令の name だけを替えた命令にする (中身に合った名前の表。今の名前と同じように診断・整形・ホバーに使う)。
+ * hover の1行目 (書き方) が **元の名前** で始まっていれば、そこも別名に替える
+ * (ホバーとシグネチャヘルプで、書いた名前の書き方を出す。2行目からの説明は替えない)
+ */
+export function aliasCommands(aliases: readonly CommandAlias[]): CommandDef[] {
+    return aliases.map(({ name, command }) => {
+        const hover = command.hover ?? "";
+        const head = `**${command.name}**`;
+        return { ...command, name, hover: hover.startsWith(head) ? `**${name}**${hover.slice(head.length)}` : hover };
+    });
 }
 
 /**

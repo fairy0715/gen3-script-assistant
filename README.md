@@ -38,6 +38,10 @@
   (文字・点字は、gen3-script-compiler の文字表 `character_j.csv`・点字表 `braille_j.csv` のうち、説明 (`detail`) のある行です。説明書にない点字には「（非推奨）」が付きます)
 - 設定 `gen3script.aliases` に `xse` と書くと、XSE の命令名 (`compare`・`pause` など) も候補に出します。候補の右に入る命令名が出て、選ぶと commands.csv の命令名 (`CmpVar`・`Wait`) が入ります。別名は gen3-script-compiler の `data` フォルダの `aliases_xse.csv` から読みます (`aliases_<名前>.csv` を作れば、`<名前>` で自分の別名も使えます)
 - 補完を使わずに書いた別名は、コンパイラが読めないのでエラーになります。クイックフィックス (`Ctrl+.`) で commands.csv の命令名に書き換えられます。ホバーには元の命令の説明を出します
+- 中身と合わない命令名 (`SetFont` など) には、中身に合った名前 (`TextColor` など。gen3-script-compiler の `data/aliases_fix.csv`) があります。コンパイラも読むので、設定によらず今の名前と同じように使えます (診断・ホバー・シグネチャヘルプ・整形)。ホバーとシグネチャヘルプの1行目には書いた名前を出し、整形では書いた名前のままにします。補完に出すかは設定 `gen3script.fixNames` で選びます
+  - `off` (既定): 出さない
+  - `insertCurrent`: 出し、選ぶと今の名前 (`SetFont`) を入れる
+  - `insertFix`: 出し、選ぶと中身に合った名前 (`TextColor`) を入れる
 
 ### ホバー表示
 
@@ -108,7 +112,7 @@ commands.csv の誤りは、CSV のその行の診断として「問題」パネ
 - 見出しの行 (コメントを除いた最初の行) が決まった形でない (`name`・`opcode`・`args` の列がない) ときはエラーで、通知もします。コンパイラと同じく命令を読まないので、スクリプトのすべての命令が「ない命令」になります。`name,opcode,args,detail,hover` に戻してください。文字表・点字表も同じです (`name`・`opcode` の列が必要)
 - 同じ名前の命令が2つある行はエラーで、通知もします。その命令を使った行もエラーになります (コンパイラが止まるため)。補完とホバーは先の行を使います
 - 同じ opcode で `args` が違う行 (両方の行の `detail` の先頭にゲームの印があり、そのゲームが重ならないものを除く) と、書き誤りと思われる行 (名前の空白、`"` の囲み忘れで多くなった列、読めない `args` 列) は警告です。読めない `args` 列の命令を使った行はエラーになります
-- 別名の表 (`aliases_<名前>.csv`) も同じように出します。見出しの行は `name,command` です。別名に空白がある行、commands.csv の命令や先の行の別名と同じ名前の行、`command` の命令が commands.csv にない行は警告で、その行は使いません
+- 別名の表 (`aliases_<名前>.csv`) も同じように出します。見出しの行は `name,command` です。別名に空白がある行、commands.csv の命令や先の行の別名と同じ名前の行、`command` の命令が commands.csv にない行は警告で、その行は使いません。`aliases_fix.csv` を先に読むので、それと同じ名前の別名も警告です
 
 </details>
 
@@ -119,6 +123,7 @@ commands.csv の誤りは、CSV のその行の診断として「問題」パネ
 | `gen3script.compilerPath` | なし | gen3-script-compiler のフォルダ (`compiler.py` のファイルでも可、相対パスはワークスペースが基準) |
 | `gen3script.warnDeprecated` | オン | 「（非推奨）」の命令・文字・点字に警告を出す |
 | `gen3script.aliases` | なし | 補完に出す別名の表 (`xse` で XSE の命令名) |
+| `gen3script.fixNames` | `off` | 中身に合った名前 (`TextColor` など) を補完に出すか。出すときは、選ぶと今の名前を入れるか、その名前を入れるか |
 | `gen3script.format.commandCase` | `csv` | 整形で命令名を commands.csv の書き方にそろえるか、小文字にするか |
 | `gen3script.format.hexCase` | `upper` | 整形で16進を大文字・小文字・書いたままのどれにするか |
 | `gen3script.format.alignComments` | オン | 整形で行末のコメントの位置を揃えるか |

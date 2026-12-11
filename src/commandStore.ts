@@ -6,7 +6,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import {
     parseCommandsCsv, parseCharTableCsv, checkCommandsCsv, checkCharTableCsv, formatCsvProblem, parseAliasCsv, commandsByName,
-    CommandDef, CharTables, CsvProblem, CommandAlias, EMPTY_TABLES,
+    aliasCommands, CommandDef, CharTables, CsvProblem, CommandAlias, EMPTY_TABLES, FIX_ALIAS_TABLE,
 } from './core';
 
 /** commands.csv と同じフォルダにある文字表・点字表のファイル名 */
@@ -34,6 +34,8 @@ function aliasSetting(): string[] {
  * - CSV が変わったら読み込み直し、onDidChange で知らせる (色分けの更新などはこれを受けて行う)
  * - commands.csv の書き誤りは、CSV のその行の診断として「問題」パネルに出す
  * - 設定 (gen3script.aliases) で選んだ別名の表も読む (補完・ホバー・診断のメッセージに使う)
+ * - 中身に合った名前の表 (aliases_fix.csv) は、コンパイラも読むので設定によらず読み、今の名前と同じように扱う
+ *   (find・names・allCommands に入る。補完に出すかは completion.ts が設定 gen3script.fixNames で決める)
  */
 export class CommandStore implements vscode.Disposable {
     private list: CommandDef[] = [];
@@ -42,6 +44,8 @@ export class CommandStore implements vscode.Disposable {
     private nameSet = new Set<string>();                // 命令名 (小文字)
     private aliasList: CommandAlias[] = [];
     private aliasByName = new Map<string, CommandDef>(); // 別名 (小文字) → 命令
+    private fixList: CommandAlias[] = [];                // 中身に合った名前 (aliases_fix.csv)
+    private allList: CommandDef[] = [];                  // commands.csv の命令と、中身に合った名前の命令
     private readonly changeEmitter = new vscode.EventEmitter<void>();
     private readonly csvDiagnostics = vscode.languages.createDiagnosticCollection("gen3script-csv");
     /** 命令の一覧を読み込み直したとき */
@@ -53,9 +57,19 @@ export class CommandStore implements vscode.Disposable {
 
     constructor(private readonly log: vscode.LogOutputChannel) {}
 
-    /** 読み込み済みの命令の一覧 */
+    /** 読み込み済みの命令の一覧 (commands.csv) */
     get commands(): readonly CommandDef[] {
         return this.list;
+    }
+
+    /** commands.csv の命令と、中身に合った名前 (name だけを替えた命令)。診断・整形に使う */
+    get allCommands(): readonly CommandDef[] {
+        return this.allList;
+    }
+
+    /** 中身に合った名前 (aliases_fix.csv の別名) */
+    get fixNames(): readonly CommandAlias[] {
+        return this.fixList;
     }
 
     /** #Text 用の文字表と #Braille 用の点字表 (補完とホバーに使う) */
@@ -63,12 +77,12 @@ export class CommandStore implements vscode.Disposable {
         return this.charTables;
     }
 
-    /** 命令名 (小文字) の一覧 */
+    /** 命令名 (小文字) の一覧 (中身に合った名前も) */
     get names(): Set<string> {
         return this.nameSet;
     }
 
-    /** 命令名 (大文字・小文字を区別しない) で命令を引く。同じ名前が複数あるときは CSV の先の行 */
+    /** 命令名 (大文字・小文字を区別しない。中身に合った名前も) で命令を引く。同じ名前が複数あるときは CSV の先の行 */
     find(name: string): CommandDef | undefined {
         return this.byName.get(name.toLowerCase());
     }
@@ -108,7 +122,7 @@ export class CommandStore implements vscode.Disposable {
             }
         };
         if (!csvPath) {
-            this.set([], EMPTY_TABLES, []);
+            this.set([], EMPTY_TABLES, [], []);
             void vscode.window.showWarningMessage(
                 "Gen3 Script: gen3-script-compiler のフォルダを設定してください", openSettings).then(offerSettings);
             return;
@@ -118,7 +132,7 @@ export class CommandStore implements vscode.Disposable {
         try {
             text = await fs.promises.readFile(csvPath, "utf8");
         } catch (e) {
-            this.set([], EMPTY_TABLES, []);
+            this.set([], EMPTY_TABLES, [], []);
             this.log.error(`commands.csv を読み込めません: ${csvPath}: ${e}`);
             void vscode.window.showErrorMessage(
                 `Gen3 Script: commands.csv を読み込めません: ${csvPath} (設定が gen3-script-compiler のフォルダか確かめてください)`,
@@ -127,8 +141,8 @@ export class CommandStore implements vscode.Disposable {
         }
         const commands = parseCommandsCsv(text);
         const tables = await this.loadTables(path.dirname(csvPath));
-        const aliases = await this.loadAliases(path.dirname(csvPath), commands);
-        this.set(commands, tables, aliases);
+        const { fixNames, aliases } = await this.loadAliases(path.dirname(csvPath), commands);
+        this.set(commands, tables, fixNames, aliases);
 
         this.log.info(`commands.csv を読み込みました (${this.list.length} 件): ${csvPath}`);
         // CSV の書き誤りは「問題」パネルと出力パネルに出す。エラー (値の中の改行・見出しの行・同じ名前の行) は通知もする
@@ -211,52 +225,74 @@ export class CommandStore implements vscode.Disposable {
     }
 
     /**
-     * folder の別名の表のうち、設定で選んだものを読む。読めない表は知らせて飛ばす。
+     * folder の中身に合った名前の表 (aliases_fix.csv。ないときは何もしない) と、別名の表のうち設定で選んだものを読む。
+     * 設定で選んだ表が読めなければ知らせて飛ばす。設定の fix は、gen3script.fixNames で選ぶものなので警告して使わない。
      * 表の書き誤りは「問題」パネルに出し、エラー (値の中の改行・見出しの行。その表は使わない) は通知もする
      */
-    private async loadAliases(folder: string, commands: CommandDef[]): Promise<CommandAlias[]> {
+    private async loadAliases(folder: string, commands: CommandDef[]):
+        Promise<{ fixNames: CommandAlias[]; aliases: CommandAlias[] }> {
         const byName = commandsByName(commands);
+        const fixFile = aliasFileName(FIX_ALIAS_TABLE);
+        const fixNames = await this.loadAliasFile(folder, fixFile, byName, new Set()) ?? [];
+        // 中身に合った名前と同じ名前は、ほかの表では使わない (先に読んだ別名として警告する)
         const aliases: CommandAlias[] = [];
         const missing: string[] = [];
         for (const name of aliasSetting()) {
             const fileName = aliasFileName(name);
-            const aliasPath = path.join(folder, fileName);
-            let text: string;
-            try {
-                text = await fs.promises.readFile(aliasPath, "utf8");
-            } catch (e) {
-                missing.push(fileName);
-                this.log.warn(`${fileName} を読み込めません: ${aliasPath}: ${e}`);
+            if (fileName.toLowerCase() === fixFile) {
+                this.log.warn(`設定 gen3script.aliases の ${name} は使いません (${fixFile} は設定 gen3script.fixNames で補完に出します)`);
                 continue;
             }
-            const result = parseAliasCsv(text, byName, new Set(aliases.map(a => a.name.toLowerCase())));
-            aliases.push(...result.aliases);
-            this.setCsvDiagnostics(aliasPath, text, result.problems);
-            for (const p of result.problems) {
-                if (p.severity === "error") {
-                    this.log.error(formatCsvProblem(p, fileName));
-                } else {
-                    this.log.warn(formatCsvProblem(p, fileName));
-                }
-            }
-            const errors = result.problems.filter(p => p.severity === "error");
-            if (errors.length > 0) {
-                void vscode.window.showErrorMessage(`Gen3 Script: ${formatCsvProblem(errors[0], fileName)}`);
+            const taken = new Set([...fixNames, ...aliases].map(a => a.name.toLowerCase()));
+            const result = await this.loadAliasFile(folder, fileName, byName, taken);
+            if (result === null) {
+                missing.push(fileName);
             } else {
-                this.log.info(`${fileName} を読み込みました (${result.aliases.length} 件): ${aliasPath}`);
+                aliases.push(...result);
             }
         }
         if (missing.length > 0) {
             void vscode.window.showWarningMessage(
                 `Gen3 Script: 別名の表 ${missing.join("・")} を読み込めません (設定 gen3script.aliases の名前を確かめてください)`);
         }
-        return aliases;
+        return { fixNames, aliases };
     }
 
-    private set(commands: CommandDef[], tables: CharTables, aliases: CommandAlias[]) {
+    /** folder の別名の表を1つ読む。読めなければ null (ログにだけ書く)。taken は先に読んだ別名 (小文字) */
+    private async loadAliasFile(folder: string, fileName: string, byName: ReadonlyMap<string, CommandDef>,
+        taken: ReadonlySet<string>): Promise<CommandAlias[] | null> {
+        const aliasPath = path.join(folder, fileName);
+        let text: string;
+        try {
+            text = await fs.promises.readFile(aliasPath, "utf8");
+        } catch (e) {
+            this.log.warn(`${fileName} を読み込めません: ${aliasPath}: ${e}`);
+            return null;
+        }
+        const result = parseAliasCsv(text, byName, taken);
+        this.setCsvDiagnostics(aliasPath, text, result.problems);
+        for (const p of result.problems) {
+            if (p.severity === "error") {
+                this.log.error(formatCsvProblem(p, fileName));
+            } else {
+                this.log.warn(formatCsvProblem(p, fileName));
+            }
+        }
+        const errors = result.problems.filter(p => p.severity === "error");
+        if (errors.length > 0) {
+            void vscode.window.showErrorMessage(`Gen3 Script: ${formatCsvProblem(errors[0], fileName)}`);
+        } else {
+            this.log.info(`${fileName} を読み込みました (${result.aliases.length} 件): ${aliasPath}`);
+        }
+        return result.aliases;
+    }
+
+    private set(commands: CommandDef[], tables: CharTables, fixNames: CommandAlias[], aliases: CommandAlias[]) {
         this.list = commands;
         this.charTables = tables;
-        this.byName = commandsByName(commands);
+        this.fixList = fixNames;
+        this.allList = [...commands, ...aliasCommands(fixNames)];
+        this.byName = commandsByName(this.allList);
         this.nameSet = new Set(this.byName.keys());
         this.aliasList = aliases;
         this.aliasByName = new Map(aliases.map(a => [a.name.toLowerCase(), a.command]));

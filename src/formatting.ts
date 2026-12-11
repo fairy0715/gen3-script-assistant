@@ -36,7 +36,7 @@ export function registerFormattingProviders(context: vscode.ExtensionContext, st
         vscode.languages.registerDocumentFormattingEditProvider("gen3script", {
             provideDocumentFormattingEdits(document) {
                 const lines = documentLines(document);
-                const formatted = trimTrailingBlankLines(formatLines(lines, store.commands, formatOptions(document)));
+                const formatted = trimTrailingBlankLines(formatLines(lines, store.allCommands, formatOptions(document)));
                 // formatted の最後の "" は最後の改行。その前の行までを書き換え、後ろの空行を除いて改行1つにする
                 const kept = formatted.length - 1;
                 const edits = lineEdits(document, formatted, 0, Math.min(kept, document.lineCount) - 1);
@@ -56,7 +56,7 @@ export function registerFormattingProviders(context: vscode.ExtensionContext, st
         }),
         vscode.languages.registerDocumentRangeFormattingEditProvider("gen3script", {
             provideDocumentRangeFormattingEdits(document, range) {
-                const formatted = formatLines(documentLines(document), store.commands, formatOptions(document));
+                const formatted = formatLines(documentLines(document), store.allCommands, formatOptions(document));
                 return lineEdits(document, formatted, range.start.line, range.end.line);
             },
         }),

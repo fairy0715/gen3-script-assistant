@@ -40,6 +40,11 @@ async function setAliases(value: string[] | undefined) {
         .update("aliases", value, vscode.ConfigurationTarget.Workspace);
 }
 
+async function setFixNames(value: string | undefined) {
+    await vscode.workspace.getConfiguration("gen3script")
+        .update("fixNames", value, vscode.ConfigurationTarget.Workspace);
+}
+
 /** CSV から作られた補完候補の名前 */
 async function completionNames(doc: vscode.TextDocument): Promise<string[]> {
     const list = await vscode.commands.executeCommand<vscode.CompletionList>(
@@ -115,6 +120,7 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
     suiteTeardown(async () => {
         fs.writeFileSync(csvPath, csvOriginal);
         await setAliases(undefined);
+        await setFixNames(undefined);
         await setCompilerPath("");
     });
 
@@ -192,6 +198,51 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
 
         await setAliases(undefined);
         assert.strictEqual(aliasItem(await waitFor(completionAt, items => aliasItem(items) === undefined)), undefined);
+        await closeEditor();
+    });
+
+    test('中身に合った名前 (aliases_fix.csv): 設定によらず今の名前と同じように使え、設定で補完に出す', async () => {
+        const editor = await openUntitled("#Static 0x08000000\nsleep 1\n");
+        const uri = editor.document.uri;
+        const completionAt = async () => (await vscode.commands.executeCommand<vscode.CompletionList>(
+            "vscode.executeCompletionItemProvider", uri, new vscode.Position(1, 3))).items;
+        const fixItem = (items: vscode.CompletionItem[]) =>
+            items.find(item => typeof item.label !== "string" && item.label.label === "Sleep");
+        const hoverText = async () => (await vscode.commands.executeCommand<vscode.Hover[]>(
+            "vscode.executeHoverProvider", uri, new vscode.Position(1, 2)))
+            .flatMap(h => h.contents).map(c => typeof c === "string" ? c : c.value).join("\n");
+
+        // 既定 (off): 補完には出さないが、エラーにせず、ホバーは1行目の名前を書いた名前にして出す
+        assert.match(await waitFor(hoverText, t => t !== ""), /\*\*Sleep\*\* \[フレーム数\]\\\n指定したフレーム数だけ待つ/);
+        await sleep(500);
+        assert.deepStrictEqual(diagnosticsOf(editor.document), []);
+        assert.strictEqual(fixItem(await completionAt()), undefined);
+
+        // 引数の検査は元の命令と同じ
+        await editor.edit(edit => edit.insert(new vscode.Position(1, 7), " 2"));
+        assert.deepStrictEqual(await waitFor(() => diagnosticsOf(editor.document), d => d.length > 0), ["1:Error"]);
+
+        // 整形は書いた名前のまま (大文字と小文字は表の書き方)
+        await editor.edit(edit => edit.delete(new vscode.Range(1, 7, 1, 9)));
+        const formatEdits = await vscode.commands.executeCommand<vscode.TextEdit[]>(
+            "vscode.executeFormatDocumentProvider", uri, { tabSize: 4, insertSpaces: true });
+        const formatted = new vscode.WorkspaceEdit();
+        formatted.set(uri, formatEdits);
+        await vscode.workspace.applyEdit(formatted);
+        assert.strictEqual(textOf(editor), "#Static 0x08000000\nSleep 1\n");
+
+        // insertCurrent: 選ぶと今の名前を入れる。insertFix: 選ぶとその名前を入れる
+        await setFixNames("insertCurrent");
+        let item = fixItem(await waitFor(completionAt, items => fixItem(items) !== undefined));
+        assert.deepStrictEqual(item?.label, { label: "Sleep", description: "Wait" });
+        assert.strictEqual(item?.insertText, "Wait");
+        assert.strictEqual(item?.detail, "ウェイト");
+        await setFixNames("insertFix");
+        item = fixItem(await waitFor(completionAt, items => fixItem(items)?.insertText === "Sleep"));
+        assert.deepStrictEqual(item?.label, { label: "Sleep", description: "Wait" });
+
+        await setFixNames(undefined);
+        assert.strictEqual(fixItem(await waitFor(completionAt, items => fixItem(items) === undefined)), undefined);
         await closeEditor();
     });
 

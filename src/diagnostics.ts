@@ -53,10 +53,10 @@ export function registerDiagnostics(
         // 説明に「（非推奨）」とある命令・文字 (設定で切り替える)
         // commands.csv にない命令 (命令を読み込めているときだけ)、命令の引数 (commands.csv の args 列の型)、#Assert の条件、
         // #Text / #Braille の中の行の途中の //、16進の書き方 (#Text / #Braille の \xAB と {ABCD}、#Raw)
-        const problems = [...checkBlocks(infos), ...checkUnknownCommands(infos, store.names, store.aliasMap), ...checkArgs(infos, store.commands), ...checkAsserts(infos),
+        const problems = [...checkBlocks(infos), ...checkUnknownCommands(infos, store.names, store.aliasMap), ...checkArgs(infos, store.allCommands), ...checkAsserts(infos),
             ...checkLabels(infos), ...checkThumb(lines, infos), ...checkInlineSlashes(lines, infos), ...checkHexNotation(lines, infos)];
         if (warnDeprecated(document)) {
-            problems.push(...checkDeprecated(lines, infos, store.commands, store.tables));
+            problems.push(...checkDeprecated(lines, infos, store.allCommands, store.tables));
         }
         for (const p of problems) {
             diags.push(new vscode.Diagnostic(
