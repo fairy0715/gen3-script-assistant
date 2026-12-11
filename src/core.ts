@@ -64,8 +64,9 @@ export function parseCommandsCsv(text: string): CommandDef[] {
  * 空行とコメントを除いた最初の行を見出しとして読む。行がなければ null。
  * headerLine は見出しの行、lineNumbers は rows のそれぞれのファイルでの行番号 (1 から)。
  * trimHeaders: 見出しの列名の前後の空白を除く (コンパイラは文字表・点字表だけ除く)
+ * keyColumn: この列が空の行は読まない (commands.csv・文字表・点字表は name、別名の表は alias)
  */
-function parseCsvWithHeader(text: string, trimHeaders: boolean): {
+function parseCsvWithHeader(text: string, trimHeaders: boolean, keyColumn = "name"): {
     headers: string[]; headerLine: number; rows: CommandDef[]; lineNumbers: number[]; hasExtra: boolean[];
 } | null {
     const lines: { text: string; number: number }[] = [];
@@ -111,7 +112,7 @@ function parseCsvWithHeader(text: string, trimHeaders: boolean): {
         headers.forEach((h, i) => {
             row[h] = values[i] ?? "";
         });
-        if (row.name) {
+        if (row[keyColumn]) {
             rows.push(row as CommandDef);
             lineNumbers.push(line.number);
             hasExtra.push(values.slice(headers.length).some(v => v.trim() !== ""));
@@ -366,8 +367,8 @@ export function checkCharTableCsv(text: string): CsvProblem[] {
 // ===============================
 
 /** 別名の表の決まった形の見出しの行と、なければいけない列 */
-const ALIAS_HEADER = "command,name";
-const ALIAS_COLUMNS = ["command", "name"];
+const ALIAS_HEADER = "command,alias";
+const ALIAS_COLUMNS = ["command", "alias"];
 
 /** 別名と、それが指す commands.csv の命令 */
 export interface CommandAlias {
@@ -388,7 +389,7 @@ export function commandsByName(commands: readonly CommandDef[]): Map<string, Com
 }
 
 /**
- * 別名の表を読む。見出しの行は command,name (commands.csv の命令名と、その別名)。
+ * 別名の表を読む。見出しの行は command,alias (commands.csv の命令名と、その別名)。
  * 空行と # で始まる行は飛ばす (commands.csv と同じ)。大文字と小文字は区別しない。
  * - error:   引用符が閉じないまま終わる行・見出しの行が決まった形でない (表をすべて使わない)
  * - warning: 次の行は使わない。別名に空白がある、commands.csv の命令と同じ名前、
@@ -401,7 +402,7 @@ export function parseAliasCsv(text: string, commands: ReadonlyMap<string, Comman
     if (quoteProblems.length > 0) {
         return { aliases: [], problems: quoteProblems };
     }
-    const table = parseCsvWithHeader(text, true);
+    const table = parseCsvWithHeader(text, true, "alias");
     const headerProblem = checkHeader(table, ALIAS_COLUMNS, ALIAS_HEADER);
     if (table === null || headerProblem) {
         return { aliases: [], problems: headerProblem ? [headerProblem] : [] };
@@ -411,7 +412,7 @@ export function parseAliasCsv(text: string, commands: ReadonlyMap<string, Comman
     const seen = new Set(taken);
     table.rows.forEach((row, i) => {
         const warn = (message: string) => problems.push({ line: table.lineNumbers[i], severity: "warning", message });
-        const name = row.name.trim();
+        const name = (row.alias ?? "").trim();
         const target = (row.command ?? "").trim();
         const key = name.toLowerCase();
         const sameCommand = commands.get(key);

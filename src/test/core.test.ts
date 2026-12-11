@@ -199,13 +199,13 @@ suite('parseAliasCsv (別名の表)', () => {
     };
 
     test('別名を commands.csv の命令に結ぶ。命令名の大文字と小文字は区別しない。コメントと空行は飛ばす', () => {
-        assert.deepStrictEqual(read("command,name\n# コメント\n\nwait,pause\nCmpVar,compare\n"), {
+        assert.deepStrictEqual(read("command,alias\n# コメント\n\nwait,pause\nCmpVar,compare\n"), {
             aliases: [["pause", "Wait"], ["compare", "CmpVar"]], problems: [],
         });
     });
 
     test('使えない行は warning にして飛ばす (空白・commands.csv の命令と同じ名前・先の別名と同じ名前・ない命令)', () => {
-        assert.deepStrictEqual(read("command,name\nWait,\"pa use\"\nCmpVar,WAIT\nWait,pause\nCmpVar,Pause\nBar,foo\n"), {
+        assert.deepStrictEqual(read("command,alias\nWait,\"pa use\"\nCmpVar,WAIT\nWait,pause\nCmpVar,Pause\nBar,foo\n"), {
             aliases: [["pause", "Wait"]],
             problems: [
                 [2, "warning", "別名「pa use」に空白があります。この行は使いません"],
@@ -215,15 +215,15 @@ suite('parseAliasCsv (別名の表)', () => {
             ],
         });
         // 先に読んだ表の別名と同じ名前も
-        assert.deepStrictEqual(read("command,name\nWait,pause\n", new Set(["pause"])).aliases, []);
+        assert.deepStrictEqual(read("command,alias\nWait,pause\n", new Set(["pause"])).aliases, []);
     });
 
     test('見出しの行の誤りと値の中の改行は error にして、表をすべて使わない', () => {
-        assert.deepStrictEqual(read("name,target\npause,Wait\n"), {
+        assert.deepStrictEqual(read("alias,target\npause,Wait\n"), {
             aliases: [],
-            problems: [[1, "error", "見出しの行が決まった形ではありません (command 列がありません)。command,name に戻してください"]],
+            problems: [[1, "error", "見出しの行が決まった形ではありません (command 列がありません)。command,alias に戻してください"]],
         });
-        assert.deepStrictEqual(read("command,name\nWait,\"pause\n").problems.map(p => p.slice(0, 2)), [[2, "error"]]);
+        assert.deepStrictEqual(read("command,alias\nWait,\"pause\n").problems.map(p => p.slice(0, 2)), [[2, "error"]]);
     });
 
     test('compiler の aliases_xse.csv には書き誤りがなく、すべて使える (隣のフォルダにあるとき)', function () {
