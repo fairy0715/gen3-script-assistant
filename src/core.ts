@@ -366,8 +366,8 @@ export function checkCharTableCsv(text: string): CsvProblem[] {
 // ===============================
 
 /** 別名の表の決まった形の見出しの行と、なければいけない列 */
-const ALIAS_HEADER = "name,command";
-const ALIAS_COLUMNS = ["name", "command"];
+const ALIAS_HEADER = "command,name";
+const ALIAS_COLUMNS = ["command", "name"];
 
 /** 別名と、それが指す commands.csv の命令 */
 export interface CommandAlias {
@@ -388,7 +388,7 @@ export function commandsByName(commands: readonly CommandDef[]): Map<string, Com
 }
 
 /**
- * 別名の表を読む。見出しの行は name,command (別名と、それが指す commands.csv の命令名)。
+ * 別名の表を読む。見出しの行は command,name (commands.csv の命令名と、その別名)。
  * 空行と # で始まる行は飛ばす (commands.csv と同じ)。大文字と小文字は区別しない。
  * - error:   引用符が閉じないまま終わる行・見出しの行が決まった形でない (表をすべて使わない)
  * - warning: 次の行は使わない。別名に空白がある、commands.csv の命令と同じ名前、
