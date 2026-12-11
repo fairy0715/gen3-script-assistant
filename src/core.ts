@@ -2542,7 +2542,8 @@ export function checkThumb(lines: string[], infos: LineInfo[]): Problem[] {
 // ===============================
 
 export interface FormatOptions {
-    commandCase: "csv" | "lower";               // 命令名・# の命令: commands.csv の書き方 / すべて小文字
+    // 命令名・# の命令: commands.csv の書き方 / すべて小文字 / 先頭だけ小文字 (ローワーキャメルケース) / 書いたまま
+    commandCase: "csv" | "lower" | "lowerCamel" | "preserve";
     hexCase: "upper" | "lower" | "preserve";    // 16進の数字: 大文字 / 小文字 / 書いたまま
     alignComments: boolean;                     // 行末のコメントを段落ごとに揃える (false はコメントの前の空白を書いたまま)
 }
@@ -2594,10 +2595,19 @@ export function formatLines(lines: string[], commands: readonly CommandDef[], op
             names.set(key, def.name.trim());
         }
     }
-    const nameOf = (canonical: string) => options.commandCase === "lower" ? canonical.toLowerCase() : canonical;
+    // canonical は commands.csv の書き方、written は書いた形
+    const nameOf = (canonical: string, written: string) => {
+        switch (options.commandCase) {
+            case "lower": return canonical.toLowerCase();
+            // 先頭の記号 (# など) の後ろの最初の文字だけを小文字にする (MsgBox → msgBox、#RamScript → #ramScript)
+            case "lowerCamel": return canonical.replace(/^([^A-Za-z]*)([A-Za-z])/, (_, symbol: string, c: string) => symbol + c.toLowerCase());
+            case "preserve": return written;
+            default: return canonical;
+        }
+    };
     const commandName = (text: string) => {
         const canonical = names.get(text.toLowerCase());
-        return canonical === undefined ? undefined : nameOf(canonical);
+        return canonical === undefined ? undefined : nameOf(canonical, text);
     };
 
     // ラベルの定義の書き方 (大文字と小文字は区別しない。最初の定義)
@@ -2700,7 +2710,7 @@ export function formatLines(lines: string[], commands: readonly CommandDef[], op
         if (info.kind === "blockStart" && lower === "#thumb") {
             const option = (text: string) => {
                 const canonical = THUMB_OPTIONS.find(o => o.toLowerCase() === text.toLowerCase());
-                return canonical === undefined ? text : nameOf(canonical);
+                return canonical === undefined ? text : nameOf(canonical, text);
             };
             return [name, ...args.map(t => option(t.text))].join(" ");
         }

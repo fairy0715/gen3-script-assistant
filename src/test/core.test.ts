@@ -1504,6 +1504,18 @@ suite('formatLines (整形)', () => {
         assert.deepStrictEqual(fmt(["#thumb noff noalign", "#endthumb"]), ["#Thumb NoFF NoAlign", "#EndThumb"]);
     });
 
+    test('commandCase: lowerCamel は先頭だけ小文字 (# の命令と #Thumb のオプションも)', () => {
+        assert.deepStrictEqual(
+            fmt(["#ORG @a", "msgbox @a 0x06", "SETVIRTUALADDRESS 0x02000000", "#thumb noff noalign", "#endthumb"], { commandCase: "lowerCamel" }),
+            ["#org @a", "msgBox @a 0x06", "setVirtualAddress 0x02000000", "#thumb noFF noAlign", "#endThumb"]);
+    });
+
+    test('commandCase: preserve は書いたまま (空白などはほかと同じく直す)', () => {
+        assert.deepStrictEqual(
+            fmt(["  #ORG   @a", "msgBox  @a   0x06", "MSGBOX @a 0x06", "#thumb NOFF", "#EndThumb"], { commandCase: "preserve" }),
+            ["#ORG @a", "msgBox @a 0x06", "MSGBOX @a 0x06", "#thumb NOFF", "#EndThumb"]);
+    });
+
     test('CSV にない命令は名前を書いたままにし、空白だけ直す', () => {
         assert.deepStrictEqual(fmt(["  unknownCmd   0x3c  "]), ["unknownCmd   0x3c"]);
     });

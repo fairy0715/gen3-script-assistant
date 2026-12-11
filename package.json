@@ -77,8 +77,13 @@
         "properties": {
           "gen3script.format.commandCase": {
             "type": "string",
-            "enum": ["csv", "lower"],
-            "enumDescriptions": ["commands.csv の書き方 (MsgBox・#Org)", "すべて小文字 (msgbox・#org)"],
+            "enum": ["csv", "lower", "lowerCamel", "preserve"],
+            "enumDescriptions": [
+              "commands.csv の書き方 (MsgBox・#RamScript)",
+              "すべて小文字 (msgbox・#ramscript)",
+              "先頭だけ小文字 (msgBox・#ramScript)",
+              "書いたまま"
+            ],
             "default": "csv",
             "description": "整形での命令名と # の命令の書き方",
             "order": 0
