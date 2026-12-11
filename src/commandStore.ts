@@ -6,7 +6,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import {
     parseCommandsCsv, parseCharTableCsv, checkCommandsCsv, checkCharTableCsv, formatCsvProblem, parseAliasCsv, commandsByName,
-    aliasCommands, CommandDef, CharTables, CsvProblem, CommandAlias, EMPTY_TABLES, FIX_ALIAS_TABLE,
+    aliasCommands, aliasTableNames, CommandDef, CharTables, CsvProblem, CommandAlias, EMPTY_TABLES, FIX_ALIAS_TABLE,
 } from './core';
 
 /** commands.csv と同じフォルダにある文字表・点字表のファイル名 */
@@ -100,6 +100,20 @@ export class CommandStore implements vscode.Disposable {
     /** 別名 (大文字・小文字を区別しない) が指す命令 */
     findAlias(name: string): CommandDef | undefined {
         return this.aliasByName.get(name.toLowerCase());
+    }
+
+    /** gen3-script-compiler の data フォルダにある、設定で選べる別名の表の名前。フォルダが未設定・読めないときは null */
+    async aliasTables(): Promise<string[] | null> {
+        const compilerDir = getCompilerDir();
+        if (!compilerDir) {
+            return null;
+        }
+        try {
+            return aliasTableNames(await fs.promises.readdir(path.join(compilerDir, "data")));
+        } catch (e) {
+            this.log.warn(`別名の表を探せません: ${path.join(compilerDir, "data")}: ${e}`);
+            return null;
+        }
     }
 
     /**

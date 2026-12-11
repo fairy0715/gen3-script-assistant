@@ -42,7 +42,7 @@
               "type": "string"
             },
             "default": [],
-            "markdownDescription": "補完に出す別名の表。gen3-script-compiler の `data` フォルダの `aliases_<名前>.csv` の `<名前>` を書く (例: `xse`)。別名を選ぶと commands.csv の命令名が入る。`fix` (中身に合った名前) は設定 `gen3script.fixNames` で選ぶ",
+            "markdownDescription": "補完に出す別名の表。[一覧から選ぶ](command:gen3script.selectAliasTables) か、gen3-script-compiler の `data` フォルダの `aliases_<名前>.csv` の `<名前>` を書く (例: `xse`)。別名を選ぶと commands.csv の命令名が入る。`fix` (中身に合った名前) は設定 `gen3script.fixNames` で選ぶ",
             "order": 0
           },
           "gen3script.fixNames": {
@@ -137,6 +137,11 @@
         "command": "gen3script.reloadCSV",
         "category": "Gen3 Script",
         "title": "Reload CSV Files"
+      },
+      {
+        "command": "gen3script.selectAliasTables",
+        "category": "Gen3 Script",
+        "title": "Select Alias Tables"
       }
     ]
   },

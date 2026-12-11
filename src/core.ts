@@ -437,6 +437,17 @@ export function parseAliasCsv(text: string, commands: ReadonlyMap<string, Comman
 export const FIX_ALIAS_TABLE = "fix";
 
 /**
+ * フォルダのファイル名から、設定 gen3script.aliases で選べる別名の表の名前 (aliases_<名前>.csv の <名前>) を名前順に返す。
+ * 中身に合った名前の表 (fix) は設定 gen3script.fixNames で扱うので除く
+ */
+export function aliasTableNames(fileNames: readonly string[]): string[] {
+    return fileNames
+        .map(fileName => /^aliases_(.+)\.csv$/i.exec(fileName)?.[1])
+        .filter((name): name is string => name !== undefined && name.toLowerCase() !== FIX_ALIAS_TABLE)
+        .sort((a, b) => a.localeCompare(b));
+}
+
+/**
  * 別名を、元の命令の name だけを替えた命令にする (中身に合った名前の表。今の名前と同じように診断・整形・ホバーに使う)。
  * hover の1行目 (書き方) が **元の名前** で始まっていれば、そこも別名に替える
  * (ホバーとシグネチャヘルプで、書いた名前の書き方を出す。2行目からの説明は替えない)

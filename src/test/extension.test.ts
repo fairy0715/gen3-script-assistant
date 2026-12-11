@@ -201,6 +201,10 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         await closeEditor();
     });
 
+    test('別名の表を選ぶコマンドがある (設定の説明のリンクから開く)', async () => {
+        assert.ok((await vscode.commands.getCommands(true)).includes("gen3script.selectAliasTables"));
+    });
+
     test('中身に合った名前 (aliases_fix.csv): 設定によらず今の名前と同じように使え、設定で補完に出す', async () => {
         const editor = await openUntitled("#Static 0x08000000\nsleep 1\n");
         const uri = editor.document.uri;

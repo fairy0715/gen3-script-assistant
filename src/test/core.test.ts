@@ -9,7 +9,7 @@ import {
     completionPlace, completionCommands, CommandDef, parseCharTableCsv, checkCharTableCsv, tableEntryAt, CharTables,
     checkDeprecated,
     checkArgs, checkAsserts, parseArgsSpec, assignArgTypes, checkCommandsCsv, formatCsvProblem,
-    parseAliasCsv, commandsByName, aliasCommands,
+    parseAliasCsv, commandsByName, aliasCommands, aliasTableNames,
     labelHoverAt, labelAt, labelLocations, labelSymbols, renameLabelEdits, foldingRanges, signatureAt,
     formatLines, trimTrailingBlankLines, FormatOptions,
 } from '../core';
@@ -241,6 +241,14 @@ suite('parseAliasCsv (別名の表)', () => {
         assert.deepStrictEqual(result.problems, []);
         assert.ok(result.aliases.length >= 100);
         assert.deepStrictEqual(result.aliases.find(a => a.name === "compare")?.command.name, "CmpVar");
+    });
+});
+
+suite('aliasTableNames (設定で選べる別名の表)', () => {
+    test('aliases_<名前>.csv の名前を名前順に返す。fix の表とほかのファイルは除く', () => {
+        assert.deepStrictEqual(
+            aliasTableNames(["commands.csv", "aliases_xse.csv", "aliases_fix.csv", "Aliases_My.CSV", "aliases_.csv", "aliases_a.txt"]),
+            ["My", "xse"]);
     });
 });
 
