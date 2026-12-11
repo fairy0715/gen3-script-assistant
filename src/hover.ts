@@ -17,7 +17,7 @@ function labelHoverMarkdown(hover: LabelHover): vscode.MarkdownString {
 }
 
 // ===============================
-// ホバー (commands.csv の説明、文字表・点字表の説明、ラベルの先の中身)
+// ホバー (commands.csv の説明 (別名も)、文字表・点字表の説明、ラベルの先の中身)
 // ===============================
 export function registerHoverProvider(context: vscode.ExtensionContext, store: CommandStore) {
     context.subscriptions.push(
@@ -64,8 +64,8 @@ export function registerHoverProvider(context: vscode.ExtensionContext, store: C
 
                 if (!word) { return; }
 
-                // 大文字小文字を区別せずに Hover を表示
-                const cmd = store.find(word);
+                // 大文字小文字を区別せずに Hover を表示 (別名なら元の命令の説明)
+                const cmd = store.find(word) ?? store.findAlias(word);
                 if (cmd) {
                     const md = new vscode.MarkdownString(hoverToMarkdown(cmd.hover));
                     return new vscode.Hover(md);

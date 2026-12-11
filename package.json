@@ -32,6 +32,14 @@
           "default": true,
           "description": "説明に「（非推奨）」とある命令・文字・点字を警告する"
         },
+        "gen3script.aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "補完に出す別名の表。gen3-script-compiler の `data` フォルダの `aliases_<名前>.csv` の `<名前>` を書く (例: `xse`)。別名を選ぶと commands.csv の命令名が入る"
+        },
         "gen3script.format.commandCase": {
           "type": "string",
           "enum": ["csv", "lower"],

@@ -361,6 +361,77 @@ export function checkCharTableCsv(text: string): CsvProblem[] {
     return headerProblem ? [headerProblem] : [];
 }
 
+// ===============================
+// 別名の表 (aliases_<名前>.csv。拡張機能だけが読む)
+// ===============================
+
+/** 別名の表の決まった形の見出しの行と、なければいけない列 */
+const ALIAS_HEADER = "name,command";
+const ALIAS_COLUMNS = ["name", "command"];
+
+/** 別名と、それが指す commands.csv の命令 */
+export interface CommandAlias {
+    name: string;
+    command: CommandDef;
+}
+
+/** 命令名 (小文字) → 命令。同じ名前が複数あるときは先の行 (コンパイラと同じ) */
+export function commandsByName(commands: readonly CommandDef[]): Map<string, CommandDef> {
+    const byName = new Map<string, CommandDef>();
+    for (const cmd of commands) {
+        const key = cmd.name.toLowerCase();
+        if (!byName.has(key)) {
+            byName.set(key, cmd);
+        }
+    }
+    return byName;
+}
+
+/**
+ * 別名の表を読む。見出しの行は name,command (別名と、それが指す commands.csv の命令名)。
+ * 空行と # で始まる行は飛ばす (commands.csv と同じ)。大文字と小文字は区別しない。
+ * - error:   引用符が閉じないまま終わる行・見出しの行が決まった形でない (表をすべて使わない)
+ * - warning: 次の行は使わない。別名に空白がある、commands.csv の命令と同じ名前、
+ *            先の行 (先に読んだ表を含む) の別名と同じ名前、command が commands.csv にない
+ * commands: commands.csv の命令名 (小文字) → 命令。taken: 先に読んだ表の別名 (小文字)
+ */
+export function parseAliasCsv(text: string, commands: ReadonlyMap<string, CommandDef>,
+    taken: ReadonlySet<string> = new Set()): { aliases: CommandAlias[]; problems: CsvProblem[] } {
+    const quoteProblems = checkQuotes(text);
+    if (quoteProblems.length > 0) {
+        return { aliases: [], problems: quoteProblems };
+    }
+    const table = parseCsvWithHeader(text, true);
+    const headerProblem = checkHeader(table, ALIAS_COLUMNS, ALIAS_HEADER);
+    if (table === null || headerProblem) {
+        return { aliases: [], problems: headerProblem ? [headerProblem] : [] };
+    }
+    const aliases: CommandAlias[] = [];
+    const problems: CsvProblem[] = [];
+    const seen = new Set(taken);
+    table.rows.forEach((row, i) => {
+        const warn = (message: string) => problems.push({ line: table.lineNumbers[i], severity: "warning", message });
+        const name = row.name.trim();
+        const target = (row.command ?? "").trim();
+        const key = name.toLowerCase();
+        const sameCommand = commands.get(key);
+        const command = commands.get(target.toLowerCase());
+        if (/\s/.test(name)) {
+            warn(`別名「${name}」に空白があります。この行は使いません`);
+        } else if (sameCommand) {
+            warn(`別名 ${name} は commands.csv の命令 ${sameCommand.name} と同じ名前です。この行は使いません`);
+        } else if (seen.has(key)) {
+            warn(`別名 ${name} は先に読んだ別名と同じ名前です (大文字と小文字は区別しません)。この行は使いません`);
+        } else if (!command) {
+            warn(`${name} が指す命令 ${target} は commands.csv にありません。この行は使いません`);
+        } else {
+            seen.add(key);
+            aliases.push({ name, command });
+        }
+    });
+    return { aliases, problems };
+}
+
 /**
  * CSV の hover 列を、ホバーに出す Markdown にする。
  * - hover は Markdown で書く。改行は \n。続けた \n\n は段落の区切り (空行) にする
@@ -706,9 +777,11 @@ export interface LabelUse {
 /**
  * commands.csv にない命令をエラーにする (コンパイラも Unknown command で止まる)。
  * 対象はブロック外の命令の行の先頭の語 (// より後ろは除く)。大文字と小文字は区別しない。
- * commandNames は命令名 (小文字)。命令を読み込めていないとき (空) は調べない (すべての行がエラーになるため)
+ * commandNames は命令名 (小文字)。命令を読み込めていないとき (空) は調べない (すべての行がエラーになるため)。
+ * aliases は別名 (小文字) → 命令。別名ならメッセージに元の命令名を出す (コンパイラは別名を知らないので、エラーのまま)
  */
-export function checkUnknownCommands(infos: LineInfo[], commandNames: Set<string>): Problem[] {
+export function checkUnknownCommands(infos: LineInfo[], commandNames: Set<string>,
+    aliases: ReadonlyMap<string, CommandDef> = new Map()): Problem[] {
     if (commandNames.size === 0) {
         return [];
     }
@@ -716,9 +789,10 @@ export function checkUnknownCommands(infos: LineInfo[], commandNames: Set<string
     infos.forEach((info, line) => {
         const token = info.kind === "code" ? info.tokens[0] : undefined;
         if (token && !commandNames.has(token.text.toLowerCase())) {
+            const alias = aliases.get(token.text.toLowerCase());
             problems.push({
                 line, start: token.start, end: token.start + token.text.length, severity: "error",
-                message: `${token.text} は commands.csv にない命令です`,
+                message: `${token.text} は commands.csv にない命令です` + (alias ? ` (${alias.name} の別名)` : ""),
             });
         }
     });

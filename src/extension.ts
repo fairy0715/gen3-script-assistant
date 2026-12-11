@@ -12,6 +12,7 @@ import { registerNavigationProviders } from './navigation';
 import { registerFoldingProvider } from './folding';
 import { registerSignatureHelpProvider } from './signatureHelp';
 import { registerFormattingProviders } from './formatting';
+import { registerCodeActionProvider } from './codeActions';
 
 // ===============================
 // activate
@@ -44,6 +45,7 @@ export async function activate(context: vscode.ExtensionContext) {
     registerFoldingProvider(context);
     registerSignatureHelpProvider(context, store);
     registerFormattingProviders(context, store);
+    registerCodeActionProvider(context, store);
     registerConfigWatcher(context, store);
 
     // commands.csv と文字表・点字表を読み込む (未設定ならコンパイラのフォルダの設定を促す)
@@ -57,11 +59,15 @@ export async function activate(context: vscode.ExtensionContext) {
     }
 }
 
-// 設定の gen3-script-compiler のフォルダが変わったら読み込み直す
+// 設定の gen3-script-compiler のフォルダが変わったら読み込み直す。別名の表の設定が変わったときも
+// (フォルダは同じなので、CSV の監視は作り直さず、読み込めたことも知らせない)
 function registerConfigWatcher(context: vscode.ExtensionContext, store: CommandStore) {
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(async (event) => {
-        if (!event.affectsConfiguration("gen3script.compilerPath")) { return; }
-        await store.reload(true);
+        if (event.affectsConfiguration("gen3script.compilerPath")) {
+            await store.reload(true);
+        } else if (event.affectsConfiguration("gen3script.aliases")) {
+            await store.reload(false, false);
+        }
     }));
 }
 

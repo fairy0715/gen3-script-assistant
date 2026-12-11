@@ -9,6 +9,7 @@ import {
     completionPlace, completionCommands, CommandDef, parseCharTableCsv, checkCharTableCsv, tableEntryAt, CharTables,
     checkDeprecated,
     checkArgs, checkAsserts, parseArgsSpec, assignArgTypes, checkCommandsCsv, formatCsvProblem,
+    parseAliasCsv, commandsByName,
     labelHoverAt, labelAt, labelLocations, labelSymbols, renameLabelEdits, foldingRanges, signatureAt,
     formatLines, trimTrailingBlankLines, FormatOptions,
 } from '../core';
@@ -177,6 +178,64 @@ suite('checkUnknownCommands (commands.csv にない命令)', () => {
 
     test('命令を読み込めていないとき (空) は何も出さない', () => {
         assert.deepStrictEqual(check(["FooBar 1"], new Set()), []);
+    });
+
+    test('別名なら、エラーのまま元の命令名を出す (大文字と小文字は区別しない)', () => {
+        const aliases = new Map([["pause", { name: "Wait" } as CommandDef]]);
+        assert.deepStrictEqual(
+            checkUnknownCommands(parseLines(["PAUSE 1", "Foo"]), names, aliases).map(p => [p.line, p.message]),
+            [[0, "PAUSE は commands.csv にない命令です (Wait の別名)"], [1, "Foo は commands.csv にない命令です"]]);
+    });
+});
+
+suite('parseAliasCsv (別名の表)', () => {
+    const commands = commandsByName(parseCommandsCsv("name,opcode,args,detail,hover\nWait,28,2,待つ,\nCmpVar,21,22,比較,\n"));
+    const read = (text: string, taken?: Set<string>) => {
+        const result = parseAliasCsv(text, commands, taken);
+        return {
+            aliases: result.aliases.map(a => [a.name, a.command.name]),
+            problems: result.problems.map(p => [p.line, p.severity, p.message]),
+        };
+    };
+
+    test('別名を commands.csv の命令に結ぶ。命令名の大文字と小文字は区別しない。コメントと空行は飛ばす', () => {
+        assert.deepStrictEqual(read("name,command\n# コメント\n\npause,wait\ncompare,CmpVar\n"), {
+            aliases: [["pause", "Wait"], ["compare", "CmpVar"]], problems: [],
+        });
+    });
+
+    test('使えない行は warning にして飛ばす (空白・commands.csv の命令と同じ名前・先の別名と同じ名前・ない命令)', () => {
+        assert.deepStrictEqual(read("name,command\n\"pa use\",Wait\nWAIT,CmpVar\npause,Wait\nPause,CmpVar\nfoo,Bar\n"), {
+            aliases: [["pause", "Wait"]],
+            problems: [
+                [2, "warning", "別名「pa use」に空白があります。この行は使いません"],
+                [3, "warning", "別名 WAIT は commands.csv の命令 Wait と同じ名前です。この行は使いません"],
+                [5, "warning", "別名 Pause は先に読んだ別名と同じ名前です (大文字と小文字は区別しません)。この行は使いません"],
+                [6, "warning", "foo が指す命令 Bar は commands.csv にありません。この行は使いません"],
+            ],
+        });
+        // 先に読んだ表の別名と同じ名前も
+        assert.deepStrictEqual(read("name,command\npause,Wait\n", new Set(["pause"])).aliases, []);
+    });
+
+    test('見出しの行の誤りと値の中の改行は error にして、表をすべて使わない', () => {
+        assert.deepStrictEqual(read("name,target\npause,Wait\n"), {
+            aliases: [],
+            problems: [[1, "error", "見出しの行が決まった形ではありません (command 列がありません)。name,command に戻してください"]],
+        });
+        assert.deepStrictEqual(read("name,command\n\"pause,Wait\n").problems.map(p => p.slice(0, 2)), [[2, "error"]]);
+    });
+
+    test('compiler の aliases_xse.csv には書き誤りがなく、すべて使える (隣のフォルダにあるとき)', function () {
+        const dataDir = path.join(__dirname, "..", "..", "..", "gen3-script-compiler", "data");
+        if (!fs.existsSync(path.join(dataDir, "aliases_xse.csv"))) {
+            this.skip();
+        }
+        const all = commandsByName(parseCommandsCsv(fs.readFileSync(path.join(dataDir, "commands.csv"), "utf8")));
+        const result = parseAliasCsv(fs.readFileSync(path.join(dataDir, "aliases_xse.csv"), "utf8"), all);
+        assert.deepStrictEqual(result.problems, []);
+        assert.ok(result.aliases.length > 100);
+        assert.deepStrictEqual(result.aliases.find(a => a.name === "compare")?.command.name, "CmpVar");
     });
 });
 

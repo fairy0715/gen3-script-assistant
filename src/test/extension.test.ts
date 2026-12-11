@@ -35,6 +35,11 @@ async function setCompilerPath(value: string) {
         .update("compilerPath", value, vscode.ConfigurationTarget.Workspace);
 }
 
+async function setAliases(value: string[] | undefined) {
+    await vscode.workspace.getConfiguration("gen3script")
+        .update("aliases", value, vscode.ConfigurationTarget.Workspace);
+}
+
 /** CSV から作られた補完候補の名前 */
 async function completionNames(doc: vscode.TextDocument): Promise<string[]> {
     const list = await vscode.commands.executeCommand<vscode.CompletionList>(
@@ -109,6 +114,7 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
 
     suiteTeardown(async () => {
         fs.writeFileSync(csvPath, csvOriginal);
+        await setAliases(undefined);
         await setCompilerPath("");
     });
 
@@ -146,6 +152,47 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         // CSV の内容からコマンドのリンクを実行できないようにする
         assert.ok(hovers.flatMap(h => h.contents)
             .every(c => typeof c === "string" || !(c as vscode.MarkdownString).isTrusted));
+    });
+
+    test('設定で選んだ別名の表: 補完すると命令名が入る。書いた別名はエラーにし、書き換えのクイックフィックスとホバーを出す', async () => {
+        const editor = await openUntitled("#Static 0x08000000\npause 1\n");
+        const uri = editor.document.uri;
+        const completionAt = async () => (await vscode.commands.executeCommand<vscode.CompletionList>(
+            "vscode.executeCompletionItemProvider", uri, new vscode.Position(1, 3))).items;
+        const aliasItem = (items: vscode.CompletionItem[]) =>
+            items.find(item => typeof item.label !== "string" && item.label.label === "pause");
+        const message = () => vscode.languages.getDiagnostics(uri).map(d => d.message).join("\n");
+
+        // 設定する前は別名を出さない
+        assert.strictEqual(aliasItem(await completionAt()), undefined);
+        assert.match(await waitFor(message, m => m !== ""), /^pause は commands\.csv にない命令です$/);
+
+        await setAliases(["test"]);
+        const item = aliasItem(await waitFor(completionAt, items => aliasItem(items) !== undefined));
+        assert.ok(item);
+        assert.deepStrictEqual(item.label, { label: "pause", description: "Wait" });
+        assert.strictEqual(item.insertText, "Wait");
+        assert.strictEqual(item.detail, "ウェイト");
+
+        // 書いた別名: エラーのまま元の命令名を出し、クイックフィックスで書き換える
+        assert.match(await waitFor(message, m => m.includes("別名")), /^pause は commands\.csv にない命令です \(Wait の別名\)$/);
+        const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+            "vscode.executeCodeActionProvider", uri, new vscode.Range(1, 0, 1, 5));
+        const fix = actions.find(a => a.title === "Wait に書き換える");
+        assert.ok(fix?.edit);
+        await vscode.workspace.applyEdit(fix.edit);
+        assert.strictEqual(textOf(editor), "#Static 0x08000000\nWait 1\n");
+
+        // ホバー: 別名にも元の命令の説明
+        await editor.edit(edit => edit.replace(new vscode.Range(1, 0, 1, 4), "PAUSE"));
+        const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
+            "vscode.executeHoverProvider", uri, new vscode.Position(1, 2));
+        assert.match(hovers.flatMap(h => h.contents).map(c => typeof c === "string" ? c : c.value).join("\n"),
+            /\*\*Wait\*\* \[フレーム数\]/);
+
+        await setAliases(undefined);
+        assert.strictEqual(aliasItem(await waitFor(completionAt, items => aliasItem(items) === undefined)), undefined);
+        await closeEditor();
     });
 
     test('#Text / #Braille の中は、同じフォルダの文字表・点字表の detail のある文字を補完する', async () => {

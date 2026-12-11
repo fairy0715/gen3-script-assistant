@@ -11,6 +11,7 @@ import { documentLines } from './documentLines';
 // ===============================
 // 命令の行では命令だけ、#Text / #Braille の中では文字表・点字表の detail のある文字 ([Player]・\n・[数符] など) と
 // ブロックを閉じる命令だけを出す。コメントの中では出さない
+// 命令の行では、設定で選んだ別名の表の別名も出す。選ぶと commands.csv の命令名を入れる (スクリプトには別名を残さない)
 export function registerCompletionProvider(context: vscode.ExtensionContext, store: CommandStore) {
     context.subscriptions.push(
         vscode.languages.registerCompletionItemProvider(
@@ -37,7 +38,7 @@ export function registerCompletionProvider(context: vscode.ExtensionContext, sto
                     });
 
 
-                    return filtered.map((cmd: CommandDef) => {
+                    const items = filtered.map((cmd: CommandDef) => {
                         const item = new vscode.CompletionItem(cmd.name, vscode.CompletionItemKind.Function);
 
                         // 表示は CSV の name をそのまま
@@ -61,6 +62,19 @@ export function registerCompletionProvider(context: vscode.ExtensionContext, sto
                         item.detail = cmd.detail;
                         return item;
                     });
+
+                    // 別名: 右に入れる命令名を出し、detail は元の命令と同じ (別名は記号で始まらない)
+                    if (place === "code" && typedSymbol === "") {
+                        for (const alias of store.aliases) {
+                            const item = new vscode.CompletionItem(
+                                { label: alias.name, description: alias.command.name }, vscode.CompletionItemKind.Function);
+                            item.filterText = alias.name;
+                            item.insertText = alias.command.name;
+                            item.detail = alias.command.detail;
+                            items.push(item);
+                        }
+                    }
+                    return items;
                 }
             },
             "#", "'", "[", "\\" // ここの文字を入力した際にも補完を起動する
