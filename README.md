@@ -39,8 +39,8 @@
 - 設定 `gen3script.aliases` に `xse` と書くと、XSE の命令名 (`compare`・`pause` など) も候補に出します。候補の右に入る命令名が出て、選ぶと commands.csv の命令名 (`CmpVar`・`Wait`) が入ります。別名は gen3-script-compiler の `data` フォルダの `aliases_xse.csv` から読みます (`aliases_<名前>.csv` を作れば、`<名前>` で自分の別名も使えます)。コマンド「Gen3 Script: Select Alias Tables」(設定の説明のリンクからも開けます) で、`data` フォルダにある表を一覧から選び、ユーザー設定かワークスペース設定に保存できます
 - 補完を使わずに書いた別名は、コンパイラが読めないのでエラーになります。クイックフィックス (`Ctrl+.`) で commands.csv の命令名に書き換えられます。ホバーには元の命令の説明を出します
 - 中身と合わない命令名 (`SetFont` など) には、中身に合った名前 (`TextColor` など。gen3-script-compiler の `data/aliases_fix.csv`) があります。コンパイラも読むので、設定によらず今の名前と同じように使えます (診断・ホバー・シグネチャヘルプ・整形)。ホバーとシグネチャヘルプの1行目には書いた名前を出し、整形では書いた名前のままにします。補完に出すかは設定 `gen3script.fixNames` で選びます
-  - `off` (既定): 出さない
-  - `insertCurrent`: 出し、選ぶと今の名前 (`SetFont`) を入れる
+  - `off`: 出さない
+  - `insertCurrent` (既定): 出し、選ぶと今の名前 (`SetFont`) を入れる
   - `insertFix`: 出し、選ぶと中身に合った名前 (`TextColor`) を入れる
 
 ### ホバー表示
@@ -122,7 +122,7 @@ commands.csv の誤りは、CSV のその行の診断として「問題」パネ
 | --- | --- | --- |
 | `gen3script.compilerPath` | なし | gen3-script-compiler のフォルダ (`compiler.py` のファイルでも可、相対パスはワークスペースが基準) |
 | `gen3script.aliases` | なし | 補完に出す別名の表 (`xse` で XSE の命令名)。「Gen3 Script: Select Alias Tables」で一覧から選べる |
-| `gen3script.fixNames` | `off` | 中身に合った名前 (`TextColor` など) を補完に出すか。出すときは、選ぶと今の名前を入れるか、その名前を入れるか |
+| `gen3script.fixNames` | `insertCurrent` | 中身に合った名前 (`TextColor` など) を補完に出すか。出すときは、選ぶと今の名前を入れるか、その名前を入れるか |
 | `gen3script.warnDeprecated` | オン | 「（非推奨）」の命令・文字・点字に警告を出す |
 | `gen3script.format.commandCase` | `csv` | 整形で命令名を commands.csv の書き方・すべて小文字・先頭だけ小文字・書いたままのどれにするか |
 | `gen3script.format.hexCase` | `upper` | 整形で16進を大文字・小文字・書いたままのどれにするか |

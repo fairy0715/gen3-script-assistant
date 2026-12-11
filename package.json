@@ -53,7 +53,7 @@
               "補完に出し、選ぶと今の名前 (SetFont など) を入れる",
               "補完に出し、選ぶと中身に合った名前 (TextColor など) を入れる"
             ],
-            "default": "off",
+            "default": "insertCurrent",
             "markdownDescription": "中身と合わない命令名 (`SetFont` など) に足した、中身に合った名前 (`TextColor` など。gen3-script-compiler の `data/aliases_fix.csv`) を補完に出すか。中身に合った名前は、この設定によらず今の名前と同じように使える (コンパイラも読む)",
             "order": 1
           }

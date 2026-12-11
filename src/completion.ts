@@ -66,7 +66,7 @@ export function registerCompletionProvider(context: vscode.ExtensionContext, sto
 
                     // 別名: 右に今の命令名を出し、detail は元の命令と同じ (別名は記号で始まらない)
                     if (place === "code" && typedSymbol === "") {
-                        const fixNames = vscode.workspace.getConfiguration("gen3script", document).get<string>("fixNames", "off");
+                        const fixNames = vscode.workspace.getConfiguration("gen3script", document).get<string>("fixNames", "insertCurrent");
                         if (fixNames === "insertCurrent" || fixNames === "insertFix") {
                             for (const alias of store.fixNames) {
                                 const item = new vscode.CompletionItem(

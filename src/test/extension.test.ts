@@ -115,6 +115,8 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         other = await vscode.workspace.openTextDocument(path.join(workspaceDir(), "other.g3s"));
         await vscode.window.showTextDocument(sample);
         await vscode.extensions.getExtension(EXTENSION_ID)!.activate();
+        // 中身に合った名前は既定で補完に出るので、候補の一覧を比べるテストのために出さない設定にしておく
+        await setFixNames("off");
     });
 
     suiteTeardown(async () => {
@@ -216,7 +218,7 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
             "vscode.executeHoverProvider", uri, new vscode.Position(1, 2)))
             .flatMap(h => h.contents).map(c => typeof c === "string" ? c : c.value).join("\n");
 
-        // 既定 (off): 補完には出さないが、エラーにせず、ホバーは1行目の名前を書いた名前にして出す
+        // off: 補完には出さないが、エラーにせず、ホバーは1行目の名前を書いた名前にして出す
         assert.match(await waitFor(hoverText, t => t !== ""), /\*\*Sleep\*\* \[フレーム数\]\\\n指定したフレーム数だけ待つ/);
         await sleep(500);
         assert.deepStrictEqual(diagnosticsOf(editor.document), []);
@@ -235,8 +237,8 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         await vscode.workspace.applyEdit(formatted);
         assert.strictEqual(textOf(editor), "#Static 0x08000000\nSleep 1\n");
 
-        // insertCurrent: 選ぶと今の名前を入れる。insertFix: 選ぶとその名前を入れる
-        await setFixNames("insertCurrent");
+        // 既定 (設定なし) は insertCurrent: 選ぶと今の名前を入れる。insertFix: 選ぶとその名前を入れる
+        await setFixNames(undefined);
         let item = fixItem(await waitFor(completionAt, items => fixItem(items) !== undefined));
         assert.deepStrictEqual(item?.label, { label: "Sleep", description: "Wait" });
         assert.strictEqual(item?.insertText, "Wait");
@@ -245,7 +247,7 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         item = fixItem(await waitFor(completionAt, items => fixItem(items)?.insertText === "Sleep"));
         assert.deepStrictEqual(item?.label, { label: "Sleep", description: "Wait" });
 
-        await setFixNames(undefined);
+        await setFixNames("off");
         assert.strictEqual(fixItem(await waitFor(completionAt, items => fixItem(items) === undefined)), undefined);
         await closeEditor();
     });
