@@ -1649,6 +1649,17 @@ suite('formatLines (整形)', () => {
         ]);
     });
 
+    test('#Thumb の中の字下げはエディターの設定 (tabSize・insertSpaces)。タブはタブの位置までの幅で数えてコメントを揃える', () => {
+        const lines = ["#Thumb", "push {lr} @ a", "lits: .word 1 @ b", "bx lr @ c", "#EndThumb"];
+        assert.deepStrictEqual(fmt(lines, { tabSize: 4, insertSpaces: false }),
+            ["#Thumb", "\tpush {lr} @ a", "lits: .word 1 @ b", "\tbx   lr   @ c", "#EndThumb"]);
+        assert.deepStrictEqual(fmt(lines, { tabSize: 2, insertSpaces: true }),
+            ["#Thumb", "  push {lr}   @ a", "lits: .word 1 @ b", "  bx   lr     @ c", "#EndThumb"]);
+        // 2回整形しても同じ
+        const tabbed = fmt(lines, { tabSize: 4, insertSpaces: false });
+        assert.deepStrictEqual(fmt(tabbed, { tabSize: 4, insertSpaces: false }), tabbed);
+    });
+
     test('空行は増減しない。2回整形しても同じ', () => {
         const lines = ["", "#Org @a", "", "", "  msgbox @a 0x6  // x", "end", ""];
         const once = fmt(lines);

@@ -2546,13 +2546,12 @@ export interface FormatOptions {
     commandCase: "csv" | "lower" | "lowerCamel" | "preserve";
     hexCase: "upper" | "lower" | "preserve";    // 16進の数字: 大文字 / 小文字 / 書いたまま
     alignComments: boolean;                     // 行末のコメントを段落ごとに揃える (false はコメントの前の空白を書いたまま)
+    tabSize?: number;                           // #Thumb の中の字下げの幅とタブの幅 (エディターの設定。既定は 4)
+    insertSpaces?: boolean;                     // #Thumb の中を空白で字下げする (false はタブ。既定は true)
 }
 
 /** #Thumb のオプション (CSV にないので書き方をここに持つ) */
 const THUMB_OPTIONS = ["NoFF", "NoAlign"];
-
-/** #Thumb の中の字下げ */
-const THUMB_INDENT = "    ";
 
 /** 表示の幅 (全角の文字は 2) */
 function displayWidth(text: string): number {
@@ -2576,7 +2575,7 @@ interface FormattedLine {
 
 /**
  * 文書の各行を整形する (行の数は変えない。末尾の空行は trimTrailingBlankLines で除く)。
- * - 行頭の空白: ブロック外は消し、#Thumb の中は4文字下げる (name: のラベルは行頭)
+ * - 行頭の空白: ブロック外は消し、#Thumb の中はエディターの設定 (tabSize・insertSpaces) で1段下げる (name: のラベルは行頭)
  * - 命令名・# の命令・#Thumb のオプション: commandCase の書き方。CSV にない命令の行は空白だけ直す
  * - ラベルの参照: 定義 (#Org @name) の書き方。定義がなければそのまま
  * - 引数の間は空白1つ。( ) の中の二項演算子の前後は空白1つ (括弧の外は空白を入れると引数が分かれるので詰める)
@@ -2595,6 +2594,17 @@ export function formatLines(lines: string[], commands: readonly CommandDef[], op
             names.set(key, def.name.trim());
         }
     }
+    // #Thumb の中の字下げ。コメントの位置を揃えるときは、タブを次のタブの位置までの幅として数える
+    const tabSize = options.tabSize !== undefined && options.tabSize > 0 ? options.tabSize : 4;
+    const indent = options.insertSpaces === false ? "\t" : " ".repeat(tabSize);
+    const columnWidth = (text: string) => {
+        let width = 0;
+        for (const ch of text) {
+            width = ch === "\t" ? (Math.floor(width / tabSize) + 1) * tabSize : width + displayWidth(ch);
+        }
+        return width;
+    };
+
     // canonical は commands.csv の書き方、written は書いた形
     const nameOf = (canonical: string, written: string) => {
         switch (options.commandCase) {
@@ -2786,11 +2796,11 @@ export function formatLines(lines: string[], commands: readonly CommandDef[], op
             if (code === "") {
                 formatted.push(comment === ""
                     ? { code: "", comment: "", gap: "", align: false, region: "none" }
-                    : { code: "", comment: THUMB_INDENT + comment, gap: "", align: false, region: "thumb" });
+                    : { code: "", comment: indent + comment, gap: "", align: false, region: "thumb" });
                 return;
             }
             if (!isPlainThumb(code)) {
-                formatted.push({ code: (THUMB_LABEL.test(code) ? "" : THUMB_INDENT) + code, comment, gap, align: false, region: "thumb" });
+                formatted.push({ code: (THUMB_LABEL.test(code) ? "" : indent) + code, comment, gap, align: false, region: "thumb" });
                 return;
             }
             const label = THUMB_LABEL.exec(code);
@@ -2803,7 +2813,7 @@ export function formatLines(lines: string[], commands: readonly CommandDef[], op
             const operands = code.slice(mnemonic.length).trim();
             const width = code.startsWith(".") ? 0 : mnemonicWidths.get(blockStart)!;
             const head = operands === "" ? mnemonic : `${mnemonic.padEnd(width)} ${operands}`;
-            formatted.push({ code: THUMB_INDENT + head, comment, gap, align: true, region: "thumb" });
+            formatted.push({ code: indent + head, comment, gap, align: true, region: "thumb" });
             return;
         }
         const code = stripComment(raw);
@@ -2820,9 +2830,9 @@ export function formatLines(lines: string[], commands: readonly CommandDef[], op
     let groupStart = 0;
     const flush = (end: number) => {
         const group = formatted.slice(groupStart, end).filter(f => f.align && f.code !== "" && f.comment !== "");
-        const column = Math.max(0, ...group.map(f => displayWidth(f.code))) + 1;
+        const column = Math.max(0, ...group.map(f => columnWidth(f.code))) + 1;
         for (const f of group) {
-            f.code += " ".repeat(column - displayWidth(f.code));
+            f.code += " ".repeat(column - columnWidth(f.code));
         }
         groupStart = end;
     };

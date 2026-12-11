@@ -10,12 +10,15 @@ import { documentLines } from './documentLines';
 // 整形: ドキュメントのフォーマット・選択範囲のフォーマット (整形の規則は core.ts)
 // ===============================
 
-function formatOptions(document: vscode.TextDocument): FormatOptions {
+function formatOptions(document: vscode.TextDocument, editor: vscode.FormattingOptions): FormatOptions {
     const config = vscode.workspace.getConfiguration("gen3script.format", document);
     return {
         commandCase: config.get<FormatOptions["commandCase"]>("commandCase", "csv"),
         hexCase: config.get<FormatOptions["hexCase"]>("hexCase", "upper"),
         alignComments: config.get<boolean>("alignComments", true),
+        // #Thumb の中の字下げは、エディターの設定 (タブの幅・空白かタブか) に合わせる
+        tabSize: editor.tabSize,
+        insertSpaces: editor.insertSpaces,
     };
 }
 
@@ -34,9 +37,9 @@ function lineEdits(document: vscode.TextDocument, formatted: string[], first: nu
 export function registerFormattingProviders(context: vscode.ExtensionContext, store: CommandStore) {
     context.subscriptions.push(
         vscode.languages.registerDocumentFormattingEditProvider("gen3script", {
-            provideDocumentFormattingEdits(document) {
+            provideDocumentFormattingEdits(document, editorOptions) {
                 const lines = documentLines(document);
-                const formatted = trimTrailingBlankLines(formatLines(lines, store.allCommands, formatOptions(document)));
+                const formatted = trimTrailingBlankLines(formatLines(lines, store.allCommands, formatOptions(document, editorOptions)));
                 // formatted の最後の "" は最後の改行。その前の行までを書き換え、後ろの空行を除いて改行1つにする
                 const kept = formatted.length - 1;
                 const edits = lineEdits(document, formatted, 0, Math.min(kept, document.lineCount) - 1);
@@ -55,8 +58,8 @@ export function registerFormattingProviders(context: vscode.ExtensionContext, st
             },
         }),
         vscode.languages.registerDocumentRangeFormattingEditProvider("gen3script", {
-            provideDocumentRangeFormattingEdits(document, range) {
-                const formatted = formatLines(documentLines(document), store.allCommands, formatOptions(document));
+            provideDocumentRangeFormattingEdits(document, range, editorOptions) {
+                const formatted = formatLines(documentLines(document), store.allCommands, formatOptions(document, editorOptions));
                 return lineEdits(document, formatted, range.start.line, range.end.line);
             },
         }),
