@@ -121,9 +121,9 @@ commands.csv の誤りは、CSV のその行の診断として「問題」パネ
 | 設定 | 既定 | 内容 |
 | --- | --- | --- |
 | `gen3script.compilerPath` | なし | gen3-script-compiler のフォルダ (`compiler.py` のファイルでも可、相対パスはワークスペースが基準) |
-| `gen3script.warnDeprecated` | オン | 「（非推奨）」の命令・文字・点字に警告を出す |
 | `gen3script.aliases` | なし | 補完に出す別名の表 (`xse` で XSE の命令名) |
 | `gen3script.fixNames` | `off` | 中身に合った名前 (`TextColor` など) を補完に出すか。出すときは、選ぶと今の名前を入れるか、その名前を入れるか |
+| `gen3script.warnDeprecated` | オン | 「（非推奨）」の命令・文字・点字に警告を出す |
 | `gen3script.format.commandCase` | `csv` | 整形で命令名を commands.csv の書き方にそろえるか、小文字にするか |
 | `gen3script.format.hexCase` | `upper` | 整形で16進を大文字・小文字・書いたままのどれにするか |
 | `gen3script.format.alignComments` | オン | 整形で行末のコメントの位置を揃えるか |

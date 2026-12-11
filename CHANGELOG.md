@@ -46,6 +46,7 @@
 
 ### 変更
 
+- 設定画面で、設定をコンパイラ・補完・診断・整形の分類に分けて並べる (設定の名前は変えていない)
 - commands.csv は JSON のキャッシュをやめ、起動時に直接読む。BOM 付きの CSV も読める
 - コマンドの名前を「Gen3 Script: Reload CSV Commands (Force CSV → JSON)」から「Gen3 Script: Reload CSV Files」にした。commands.csv・文字表・点字表を読み込み直すコマンドで、JSON は使っていない (コマンドの ID `gen3script.reloadCSV` は変えていない)
 - 未定義のラベルの参照を、警告からエラーにした (コンパイラも `Undefined label` で止まるため)
