@@ -2860,3 +2860,268 @@ export function trimTrailingBlankLines(lines: string[]): string[] {
     }
     return end === 0 ? [""] : [...lines.slice(0, end), ""];
 }
+
+// ===============================
+// フィールドエフェクトの表 (field_effects.csv。拡張機能だけが読む)
+// ===============================
+
+/** フィールドエフェクトの表の決まった形の見出しの行と、なければいけない列 */
+const FIELD_EFFECT_HEADER = "name,value,args,detail,hover";
+const FIELD_EFFECT_COLUMNS = ["name", "value"];
+
+/** PlayAnimation (フィールドエフェクトを出す) と SetAnimation (その引数を設定する) の命令番号 */
+export const PLAY_FIELD_EFFECT_OPCODE = "9C";
+export const SET_FIELD_EFFECT_ARG_OPCODE = "9D";
+
+/** SetAnimation で設定する引数の番号と意味 */
+export interface FieldEffectArg {
+    index: number;
+    text: string;
+}
+
+/** フィールドエフェクトの表の1行。value は番号、hover は Markdown (改行は \n) */
+export interface FieldEffect {
+    name: string;
+    value: number;
+    args: FieldEffectArg[];
+    detail: string;
+    hover: string;
+}
+
+/** value 列 (16進) の値。読めなければ null */
+function parseFieldEffectValue(text: string): number | null {
+    return /^[0-9A-Fa-f]{1,4}$/.test(text.trim()) ? parseInt(text.trim(), 16) : null;
+}
+
+/** args 列 (0=意味;1=意味。引数がなければ空) の値。読めなければ null。引数の番号は 0～7 (gFieldEffectArguments) */
+function parseFieldEffectArgs(text: string): FieldEffectArg[] | null {
+    if (text.trim() === "") {
+        return [];
+    }
+    const args: FieldEffectArg[] = [];
+    for (const part of text.split(";")) {
+        const match = part.trim().match(/^([0-7])=(.+)$/);
+        if (!match) {
+            return null;
+        }
+        args.push({ index: Number(match[1]), text: match[2].trim() });
+    }
+    return args;
+}
+
+/**
+ * フィールドエフェクトの表の中身を読む。value・args 列が読めない行は飛ばす (checkFieldEffectCsv が知らせる)。
+ * 引用符が閉じないまま終わる行 (値の中の改行) があるか、見出しの行が決まった形でなければ null
+ */
+export function parseFieldEffectCsv(text: string): FieldEffect[] | null {
+    const table = parseCsvWithHeader(text, true);
+    if (table === null || checkQuotes(text).length > 0 || checkHeader(table, FIELD_EFFECT_COLUMNS, FIELD_EFFECT_HEADER)) {
+        return null;
+    }
+    const effects: FieldEffect[] = [];
+    for (const row of table.rows) {
+        const value = parseFieldEffectValue(row.value ?? "");
+        const args = parseFieldEffectArgs(row.args ?? "");
+        if (value !== null && args !== null) {
+            effects.push({ name: row.name.trim(), value, args, detail: row.detail ?? "", hover: row.hover ?? "" });
+        }
+    }
+    return effects;
+}
+
+/**
+ * フィールドエフェクトの表の書き誤り。
+ * - error:   引用符が閉じないまま終わる行 (値の中の改行)・見出しの行が決まった形でない (表を使わない。ほかは調べない)
+ * - warning: value 列が16進でない・args 列が「番号=意味」を ; で区切った形でない (その行を使わない)
+ */
+export function checkFieldEffectCsv(text: string): CsvProblem[] {
+    const quoteProblems = checkQuotes(text);
+    if (quoteProblems.length > 0) {
+        return quoteProblems;
+    }
+    const table = parseCsvWithHeader(text, true);
+    const headerProblem = checkHeader(table, FIELD_EFFECT_COLUMNS, FIELD_EFFECT_HEADER);
+    if (headerProblem || table === null) {
+        return headerProblem ? [headerProblem] : [];
+    }
+    const problems: CsvProblem[] = [];
+    table.rows.forEach((row, i) => {
+        const line = table.lineNumbers[i];
+        if (parseFieldEffectValue(row.value ?? "") === null) {
+            problems.push({ line, severity: "warning", message: `value 列が16進の番号ではありません: ${row.value ?? ""}` });
+        }
+        if (parseFieldEffectArgs(row.args ?? "") === null) {
+            problems.push({
+                line, severity: "warning",
+                message: `args 列が「番号=意味」を ; で区切った形ではありません (番号は 0～7): ${row.args ?? ""}`,
+            });
+        }
+    });
+    return problems;
+}
+
+/** フィールドエフェクトの番号の書き方 (0x19。2桁にそろえる) */
+export function fieldEffectNumber(effect: FieldEffect): string {
+    return `0x${effect.value.toString(16).toUpperCase().padStart(2, "0")}`;
+}
+
+/** フィールドエフェクトのホバー (番号と名前、detail、hover、SetAnimation の引数) */
+export function fieldEffectMarkdown(effect: FieldEffect): string {
+    const parts = [`**${fieldEffectNumber(effect)} ${effect.name}**`];
+    if (effect.detail) {
+        parts.push(effect.detail);
+    }
+    if (effect.hover) {
+        parts.push(hoverToMarkdown(effect.hover));
+    }
+    if (effect.args.length > 0) {
+        parts.push(effect.args.map(a => `- \`SetAnimation ${a.index}\` ${a.text}`).join("\n"));
+    }
+    return parts.join("\n\n");
+}
+
+/** 命令の引数の位置: 命令の定義と、何番目の引数か (0 から)。token はその引数 (まだ書いていなければ null) */
+interface CommandArgPlace {
+    def: CommandDef;
+    index: number;
+    token: Token | null;
+}
+
+/** カーソルの下の引数 (ホバー用)。命令の行で、カーソルが引数の上にあるときだけ */
+function argUnderCursor(lines: string[], line: number, character: number,
+    find: (name: string) => CommandDef | undefined): CommandArgPlace | null {
+    const info = parseLines(lines.slice(0, line + 1))[line];
+    if (info?.kind !== "code" || info.tokens[0].text.startsWith("#")) {
+        return null;
+    }
+    const index = info.tokens.findIndex((t, i) => i > 0 && t.start <= character && character <= t.start + t.text.length);
+    const def = index > 0 ? find(info.tokens[0].text) : undefined;
+    return def ? { def, index: index - 1, token: info.tokens[index] } : null;
+}
+
+/** カーソルで書いている引数 (補完用)。書きかけの引数があれば token に入る */
+function argBeforeCursor(lines: string[], line: number, character: number,
+    find: (name: string) => CommandDef | undefined): CommandArgPlace | null {
+    const info = parseLines(lines.slice(0, line + 1))[line];
+    if (info?.kind !== "code" || info.tokens[0].text.startsWith("#")) {
+        return null;
+    }
+    const before = lines[line].slice(0, character);
+    const command = info.tokens[0];
+    const commandEnd = command.start + command.text.length;
+    if (before.includes("//") || character <= commandEnd || !/\s/.test(before[commandEnd])) {
+        return null;
+    }
+    const def = find(command.text);
+    if (!def) {
+        return null;
+    }
+    const written = tokenizeArgs(before, commandEnd);
+    const inArg = written.length > 0 && !/\s$/.test(before);
+    return inArg
+        ? { def, index: written.length - 1, token: written[written.length - 1] }
+        : { def, index: written.length, token: null };
+}
+
+const isOpcode = (def: CommandDef, opcode: string) => (def.opcode ?? "").trim().toUpperCase() === opcode;
+
+/** 引数の数値 (式・ラベル・読めない数字は null) */
+function argValue(token: Token): number | null {
+    const value = parseArgNumber(token.text);
+    return typeof value === "bigint" && value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : null;
+}
+
+/**
+ * フィールドエフェクトのホバー (Markdown)。出すものがなければ null。
+ * - PlayAnimation の番号: その番号のフィールドエフェクト (ゲームによって分かれる番号は、すべての行を --- で区切る)
+ * - SetAnimation の引数の番号: その下で最初に出てくる PlayAnimation (次の #Org・ブロックの前まで) の、その引数の意味
+ * 命令は commands.csv の命令番号で見分ける (別名・中身に合った名前でも出す)
+ */
+export function fieldEffectHoverAt(lines: string[], line: number, character: number,
+    find: (name: string) => CommandDef | undefined, effects: readonly FieldEffect[]): string | null {
+    const place = argUnderCursor(lines, line, character, find);
+    if (!place || place.index !== 0 || !place.token) {
+        return null;
+    }
+    const value = argValue(place.token);
+    if (value === null) {
+        return null;
+    }
+    if (isOpcode(place.def, PLAY_FIELD_EFFECT_OPCODE)) {
+        const found = effects.filter(e => e.value === value);
+        return found.length > 0 ? found.map(fieldEffectMarkdown).join("\n\n---\n\n") : null;
+    }
+    if (!isOpcode(place.def, SET_FIELD_EFFECT_ARG_OPCODE)) {
+        return null;
+    }
+    const infos = parseLines(lines);
+    for (let i = line + 1; i < infos.length; i++) {
+        const info = infos[i];
+        if (info.kind === "blockStart" || isOrgLine(info)) {
+            return null;
+        }
+        if (info.kind !== "code" || info.tokens.length < 2) {
+            continue;
+        }
+        const def = find(info.tokens[0].text);
+        if (!def || !isOpcode(def, PLAY_FIELD_EFFECT_OPCODE)) {
+            continue;
+        }
+        const effectValue = argValue(info.tokens[1]);
+        const found = effects.filter(e => e.value === effectValue);
+        if (found.length === 0) {
+            return null;
+        }
+        return found.map(e => {
+            const arg = e.args.find(a => a.index === value);
+            const head = `**${fieldEffectNumber(e)} ${e.name}** (${i + 1} 行目)`;
+            return arg ? `${head}\\\n${value}: ${arg.text}` : `${head}\\\n${value}: 使わない`;
+        }).join("\n\n---\n\n");
+    }
+    return null;
+}
+
+/** フィールドエフェクトの番号を補完する場所。range は置き換える範囲 (書きかけの引数)、rest はカーソルより後ろの文字 */
+export interface FieldEffectCompletionPlace {
+    start: number;
+    end: number;
+    rest: string;
+}
+
+/** カーソルが PlayAnimation の番号 (最初の引数) を書く所なら、その範囲。命令は命令番号で見分ける */
+export function fieldEffectCompletionAt(lines: string[], line: number, character: number,
+    find: (name: string) => CommandDef | undefined): FieldEffectCompletionPlace | null {
+    const place = argBeforeCursor(lines, line, character, find);
+    if (!place || place.index !== 0 || !isOpcode(place.def, PLAY_FIELD_EFFECT_OPCODE)) {
+        return null;
+    }
+    const after = lines[line].slice(character);
+    const tail = after.match(/^\S*/)![0];
+    return {
+        start: place.token ? place.token.start : character,
+        end: character + tail.length,
+        rest: after.slice(tail.length),
+    };
+}
+
+/**
+ * 補完で入れる文字: 番号と、後ろに名前のコメント (0x19 // PokecenterHeal)。
+ * カーソルの後ろに何か書いてあれば (ほかの引数・コメント)、番号だけ
+ */
+export function fieldEffectInsertText(effect: FieldEffect, rest: string): string {
+    const number = fieldEffectNumber(effect);
+    return rest.trim() === "" ? `${number} // ${effect.name}` : number;
+}
+
+/** 一覧のタブに出す Markdown の表 (番号・名前・説明・SetAnimation の引数) */
+export function fieldEffectTable(effects: readonly FieldEffect[]): string {
+    const cell = (text: string) => text.replace(/\|/g, "\\|");
+    const rows = effects.map(e => {
+        const description = [e.detail, ...(e.hover ? [hoverToMarkdown(e.hover).replace(/\\\n|\n+/g, "<br>")] : [])]
+            .filter(t => t !== "").join("<br>");
+        const args = e.args.map(a => `${a.index}: ${a.text}`).join("<br>");
+        return `| ${fieldEffectNumber(e)} | ${cell(e.name)} | ${cell(description)} | ${cell(args)} |`;
+    });
+    return ["# フィールドエフェクト", "", "| 番号 | 名前 | 説明 | SetAnimation の引数 |", "| --- | --- | --- | --- |",
+        ...rows, ""].join("\n");
+}

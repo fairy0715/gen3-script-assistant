@@ -1,0 +1,6 @@
+name,value,args,detail,hover
+#結合テスト用のフィールドエフェクトの表
+ExclamationMarkIcon,00,0=オブジェクトの番号;1=マップ番号;2=バンク番号,「！」のアイコン,
+PokecenterHeal,19,,ポケモンセンターの回復,
+HeartIcon,2E,0=オブジェクトの番号,[RSEm]ハートのアイコン,
+XIcon,2E,0=オブジェクトの番号,[FRLG]×のアイコン,

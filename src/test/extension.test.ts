@@ -100,7 +100,7 @@ async function closeEditor() {
     await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
 }
 
-const ALL_COMMANDS =["#EndText", "#Org", "#RamScript", "#Raw", "#Static", "#Text", "End", "Goto", "Wait"];
+const ALL_COMMANDS =["#EndText", "#Org", "#RamScript", "#Raw", "#Static", "#Text", "End", "Goto", "PlayAnimation", "SetAnimation", "Wait"];
 
 suite('拡張機能 (テスト用の VS Code で動かす)', () => {
     let sample: vscode.TextDocument;
@@ -250,6 +250,38 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         await setFixNames("off");
         assert.strictEqual(fixItem(await waitFor(completionAt, items => fixItem(items) === undefined)), undefined);
         await closeEditor();
+    });
+
+    test('フィールドエフェクト: PlayAnimation の番号の補完・ホバー、SetAnimation の引数のホバー、一覧のコマンド', async () => {
+        const editor = await openUntitled("#Static 0x08000000\nSetAnimation 0 1\nPlayAnimation 0x2E\nPlayAnimation ");
+        const uri = editor.document.uri;
+        const hoverText = async (line: number, character: number) => (await vscode.commands.executeCommand<vscode.Hover[]>(
+            "vscode.executeHoverProvider", uri, new vscode.Position(line, character)))
+            .flatMap(h => h.contents).map(c => typeof c === "string" ? c : c.value).join("\n");
+        assert.match(await waitFor(() => hoverText(2, 15), t => t !== ""), /\*\*0x2E HeartIcon\*\*[\s\S]*\*\*0x2E XIcon\*\*/);
+        assert.match(await hoverText(1, 13), /\*\*0x2E HeartIcon\*\* \(3 行目\)\\\n0: オブジェクトの番号/);
+
+        // 番号の所では番号だけを出し、選ぶと番号と名前のコメントを入れる
+        const items = (await vscode.commands.executeCommand<vscode.CompletionList>(
+            "vscode.executeCompletionItemProvider", uri, new vscode.Position(3, 14), " ")).items;
+        assert.deepStrictEqual(items.map(item => item.label),
+            [{ label: "0x00", description: "ExclamationMarkIcon" }, { label: "0x19", description: "PokecenterHeal" },
+                { label: "0x2E", description: "HeartIcon" }, { label: "0x2E", description: "XIcon" }]);
+        assert.strictEqual(items[1].insertText, "0x19 // PokecenterHeal");
+        assert.strictEqual(items[1].detail, "ポケモンセンターの回復");
+        // ほかの所で空白を打っても出さない (VS Code が出す文書の中の単語は除く)
+        const other = (await vscode.commands.executeCommand<vscode.CompletionList>(
+            "vscode.executeCompletionItemProvider", uri, new vscode.Position(1, 13), " ")).items;
+        assert.deepStrictEqual(other.filter(item => item.kind !== vscode.CompletionItemKind.Text), []);
+        await closeEditor();
+
+        // 一覧は読み取り専用の文書を Markdown のプレビューで開く
+        assert.ok((await vscode.commands.getCommands(true)).includes("gen3script.openFieldEffectList"));
+        const list = await vscode.workspace.openTextDocument(vscode.Uri.parse("gen3script-list:/field_effects.md"));
+        assert.ok(list.getText().includes("| 0x19 | PokecenterHeal | ポケモンセンターの回復 |  |"), list.getText());
+        await vscode.commands.executeCommand("gen3script.openFieldEffectList");
+        await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+        await vscode.window.showTextDocument(sample);
     });
 
     test('#Text / #Braille の中は、同じフォルダの文字表・点字表の detail のある文字を補完する', async () => {

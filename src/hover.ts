@@ -3,7 +3,7 @@
 
 import * as vscode from 'vscode';
 import { CommandStore } from './commandStore';
-import { completionPlace, tableEntryAt, hoverToMarkdown, labelHoverAt, LabelHover } from './core';
+import { completionPlace, tableEntryAt, hoverToMarkdown, labelHoverAt, LabelHover, fieldEffectHoverAt } from './core';
 import { documentLines } from './documentLines';
 
 /** ラベルのホバー: 定義した行の番号と、その後の中身 (#Text の本文など。書いたまま) */
@@ -17,7 +17,7 @@ function labelHoverMarkdown(hover: LabelHover): vscode.MarkdownString {
 }
 
 // ===============================
-// ホバー (commands.csv の説明 (別名も)、文字表・点字表の説明、ラベルの先の中身)
+// ホバー (commands.csv の説明 (別名も)、文字表・点字表の説明、ラベルの先の中身、フィールドエフェクトの説明)
 // ===============================
 export function registerHoverProvider(context: vscode.ExtensionContext, store: CommandStore) {
     context.subscriptions.push(
@@ -47,6 +47,13 @@ export function registerHoverProvider(context: vscode.ExtensionContext, store: C
                 const label = labelHoverAt(documentLines(document), position.line, position.character);
                 if (label) {
                     return new vscode.Hover(labelHoverMarkdown(label));
+                }
+
+                // PlayAnimation の番号と SetAnimation の引数の番号なら、フィールドエフェクトの説明
+                const effect = fieldEffectHoverAt(
+                    documentLines(document), position.line, position.character, name => store.findAny(name), store.fieldEffects);
+                if (effect) {
+                    return new vscode.Hover(new vscode.MarkdownString(effect));
                 }
 
                 const regex = /[^\s]+/g;

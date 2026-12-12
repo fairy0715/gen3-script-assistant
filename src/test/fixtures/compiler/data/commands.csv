@@ -10,3 +10,5 @@ name,opcode,args,detail,hover
 Wait,28,2,ウェイト,"**Wait** [フレーム数]\n指定したフレーム数だけ待つ"
 End,02,,終了,"**End**"
 Goto,05,A,ジャンプ,"**Goto** @[ラベル名]"
+PlayAnimation,9C,2,アニメーション再生,"**PlayAnimation** [va va]"
+SetAnimation,9D,12,アニメーション設定,"**SetAnimation** [nn] [va va]"

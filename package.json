@@ -147,6 +147,11 @@
         "command": "gen3script.selectAliasTables",
         "category": "Gen3 Script",
         "title": "Select Alias Tables"
+      },
+      {
+        "command": "gen3script.openFieldEffectList",
+        "category": "Gen3 Script",
+        "title": "Open Field Effect List"
       }
     ]
   },

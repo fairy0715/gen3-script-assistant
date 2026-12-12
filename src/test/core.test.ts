@@ -12,6 +12,8 @@ import {
     parseAliasCsv, commandsByName, aliasCommands, aliasTableNames,
     labelHoverAt, labelAt, labelLocations, labelSymbols, renameLabelEdits, foldingRanges, signatureAt,
     formatLines, trimTrailingBlankLines, FormatOptions,
+    parseFieldEffectCsv, checkFieldEffectCsv, fieldEffectHoverAt, fieldEffectCompletionAt, fieldEffectInsertText,
+    fieldEffectTable, FieldEffect,
 } from '../core';
 
 const COMMANDS = new Set(["#org", "#static", "#text", "#endtext", "#braille", "#endbraille",
@@ -1759,5 +1761,86 @@ suite('#Assert (配置の確認)', () => {
         ]);
         assert.deepStrictEqual(fmt(["#Assert @a-@b==0x3e3"], { commandCase: "lower", hexCase: "lower" }),
             ["#assert @a - @b == 0x3e3"]);
+    });
+});
+
+suite('フィールドエフェクトの表 (field_effects.csv)', () => {
+    const CSV = [
+        "name,value,args,detail,hover",
+        "#コメント",
+        "ExclamationMarkIcon,00,0=オブジェクトの番号;1=マップ番号;2=バンク番号,「！」のアイコン,",
+        "PokecenterHeal,19,,ポケモンセンターの回復,",
+        "HeartIcon,2E,0=オブジェクトの番号,[RSEm]ハートのアイコン,",
+        "XIcon,2E,0=オブジェクトの番号,[FRLG]×のアイコン,補足\\n2行目",
+        "",
+    ].join("\r\n");
+    const effects = parseFieldEffectCsv(CSV)!;
+    const DEFS: CommandDef[] = [
+        { name: "PlayAnimation", opcode: "9C", args: "2" },
+        { name: "SetAnimation", opcode: "9D", args: "12" },
+        { name: "Wait", opcode: "28", args: "2" },
+    ];
+    const find = (name: string) => DEFS.find(d => d.name.toLowerCase() === name.toLowerCase())
+        ?? (name.toLowerCase() === "dofieldeffect" ? DEFS[0] : undefined);
+    const hover = (lines: string[], line: number, character: number) =>
+        fieldEffectHoverAt(lines, line, character, find, effects);
+
+    test('表を読む (番号は16進、引数は 番号=意味 を ; で区切る)', () => {
+        assert.deepStrictEqual(effects.map(e => [e.name, e.value, e.args.length]),
+            [["ExclamationMarkIcon", 0, 3], ["PokecenterHeal", 0x19, 0], ["HeartIcon", 0x2E, 1], ["XIcon", 0x2E, 1]]);
+        assert.deepStrictEqual(effects[0].args[2], { index: 2, text: "バンク番号" });
+        assert.deepStrictEqual(checkFieldEffectCsv(CSV), []);
+    });
+
+    test('書き誤り: 見出し・値の中の改行はエラー (表を使わない)、value・args 列は警告 (その行を使わない)', () => {
+        assert.strictEqual(parseFieldEffectCsv("value,args\r\nA,00"), null);
+        assert.deepStrictEqual(checkFieldEffectCsv("value,args\r\nA,00").map(p => [p.line, p.severity]), [[1, "error"]]);
+        const bad = "name,value,args\r\nA,0G,\r\nB,01,8=x\r\nC,02,0=x;1\r\nD,03,0=x";
+        assert.deepStrictEqual(checkFieldEffectCsv(bad).map(p => [p.line, p.severity]),
+            [[2, "warning"], [3, "warning"], [4, "warning"]]);
+        assert.deepStrictEqual(parseFieldEffectCsv(bad)!.map(e => e.name), ["D"]);
+    });
+
+    test('ホバー: PlayAnimation の番号 (16進・10進、別名も)。ゲームで分かれる番号はすべての行', () => {
+        const text = hover(["PlayAnimation 0x19"], 0, 15)!;
+        assert.match(text, /^\*\*0x19 PokecenterHeal\*\*\n\nポケモンセンターの回復$/);
+        assert.match(hover(["  dofieldeffect 0 // x"], 0, 17)!, /0x00 ExclamationMarkIcon[\s\S]*- `SetAnimation 2` バンク番号/);
+        const both = hover(["PlayAnimation 46"], 0, 14)!;
+        assert.match(both, /HeartIcon[\s\S]*\n\n---\n\n\*\*0x2E XIcon\*\*[\s\S]*補足\\\n2行目/);
+        // 命令名・表にない番号・式・コメント・ほかの命令では出さない
+        assert.strictEqual(hover(["PlayAnimation 0x19"], 0, 3), null);
+        assert.strictEqual(hover(["PlayAnimation 0x50"], 0, 15), null);
+        assert.strictEqual(hover(["PlayAnimation (1+2)"], 0, 15), null);
+        assert.strictEqual(hover(["Wait 0x19"], 0, 6), null);
+    });
+
+    test('ホバー: SetAnimation の引数の番号は、その下で最初の PlayAnimation の引数の意味 (次の #Org の前まで)', () => {
+        const doc = ["SetAnimation 0x2 0x800F", "SetAnimation 5 1", "Wait 1", "PlayAnimation 0", "#Org @b", "PlayAnimation 0x19"];
+        assert.strictEqual(hover(doc, 0, 14), "**0x00 ExclamationMarkIcon** (4 行目)\\\n2: バンク番号");
+        assert.strictEqual(hover(doc, 1, 13), "**0x00 ExclamationMarkIcon** (4 行目)\\\n5: 使わない");
+        // 値の引数では出さない。#Org を越えて探さない
+        assert.strictEqual(hover(doc, 0, 19), null);
+        assert.strictEqual(hover(["SetAnimation 0 1", "#Org @b", "PlayAnimation 0"], 0, 13), null);
+        assert.match(hover(["SetAnimation 0 1", "PlayAnimation 0x2E"], 0, 13)!, /HeartIcon[\s\S]*---[\s\S]*XIcon/);
+    });
+
+    test('補完: PlayAnimation の最初の引数の所だけ。書きかけの引数を置き換え、後ろが空なら名前のコメントを付ける', () => {
+        assert.deepStrictEqual(fieldEffectCompletionAt(["PlayAnimation "], 0, 14, find), { start: 14, end: 14, rest: "" });
+        assert.deepStrictEqual(fieldEffectCompletionAt(["playanimation 0x1F // a"], 0, 17, find),
+            { start: 14, end: 18, rest: " // a" });
+        assert.strictEqual(fieldEffectCompletionAt(["PlayAnimation"], 0, 13, find), null);
+        assert.strictEqual(fieldEffectCompletionAt(["PlayAnimation 0x19 "], 0, 19, find), null);
+        assert.strictEqual(fieldEffectCompletionAt(["SetAnimation "], 0, 13, find), null);
+        assert.strictEqual(fieldEffectCompletionAt(["PlayAnimation // "], 0, 17, find), null);
+        assert.strictEqual(fieldEffectInsertText(effects[1], ""), "0x19 // PokecenterHeal");
+        assert.strictEqual(fieldEffectInsertText(effects[1], " // a"), "0x19");
+    });
+
+    test('一覧: Markdown の表 (| は逃がし、改行は <br>)', () => {
+        const table = fieldEffectTable([...effects, { name: "A|B", value: 1, args: [], detail: "x", hover: "" } as FieldEffect]);
+        assert.ok(table.includes("| 0x00 | ExclamationMarkIcon | 「！」のアイコン | 0: オブジェクトの番号<br>1: マップ番号<br>2: バンク番号 |"),
+            table);
+        assert.ok(table.includes("| 0x2E | XIcon | [FRLG]×のアイコン<br>補足<br>2行目 | 0: オブジェクトの番号 |"), table);
+        assert.ok(table.includes("| 0x01 | A\\|B | x |  |"), table);
     });
 });

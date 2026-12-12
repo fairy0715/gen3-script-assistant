@@ -2,7 +2,10 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 import * as vscode from 'vscode';
-import { CommandDef, completionCommands, completionPlace } from './core';
+import {
+    CommandDef, completionCommands, completionPlace, fieldEffectCompletionAt, fieldEffectInsertText, fieldEffectMarkdown,
+    fieldEffectNumber,
+} from './core';
 import { CommandStore } from './commandStore';
 import { documentLines } from './documentLines';
 
@@ -13,13 +16,34 @@ import { documentLines } from './documentLines';
 // ブロックを閉じる命令だけを出す。コメントの中では出さない
 // 命令の行では、設定で選んだ別名の表の別名も出す。選ぶと commands.csv の命令名を入れる (スクリプトには別名を残さない)
 // 中身に合った名前 (aliases_fix.csv) は設定 gen3script.fixNames で、出さない・選ぶと今の名前を入れる・その名前を入れる、を選ぶ
+// PlayAnimation の番号の所では、フィールドエフェクトの番号だけを出す (名前でも絞り込める)。
+// 選ぶと番号と名前のコメントを入れる (0x19 // PokecenterHeal)。空白を打ったときは、この所でだけ出す
 export function registerCompletionProvider(context: vscode.ExtensionContext, store: CommandStore) {
     context.subscriptions.push(
         vscode.languages.registerCompletionItemProvider(
             "gen3script",
             {
-                async provideCompletionItems(document, position) {
+                async provideCompletionItems(document, position, _token, context) {
                     const lines = documentLines(document).slice(0, position.line + 1);
+                    const effectPlace = fieldEffectCompletionAt(lines, position.line, position.character, name => store.findAny(name));
+                    if (effectPlace) {
+                        const range = new vscode.Range(position.line, effectPlace.start, position.line, effectPlace.end);
+                        return store.fieldEffects.map((effect, i) => {
+                            const number = fieldEffectNumber(effect);
+                            const item = new vscode.CompletionItem(
+                                { label: number, description: effect.name }, vscode.CompletionItemKind.EnumMember);
+                            item.filterText = `${number} ${effect.name}`;
+                            item.sortText = String(i).padStart(4, "0");
+                            item.insertText = fieldEffectInsertText(effect, effectPlace.rest);
+                            item.range = range;
+                            item.detail = effect.detail;
+                            item.documentation = new vscode.MarkdownString(fieldEffectMarkdown(effect));
+                            return item;
+                        });
+                    }
+                    if (context.triggerCharacter === " ") {
+                        return [];
+                    }
                     const place = completionPlace(lines, position.line, position.character);
                     const commands = completionCommands(store.commands, place, store.tables);
 
@@ -89,7 +113,7 @@ export function registerCompletionProvider(context: vscode.ExtensionContext, sto
                     return items;
                 }
             },
-            "#", "'", "[", "\\" // ここの文字を入力した際にも補完を起動する
+            "#", "'", "[", "\\", " " // ここの文字を入力した際にも補完を起動する (空白は PlayAnimation の番号だけ)
         )
     );
 }
