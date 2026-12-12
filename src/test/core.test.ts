@@ -12,9 +12,9 @@ import {
     parseAliasCsv, commandsByName, aliasCommands, aliasTableNames,
     labelHoverAt, labelAt, labelLocations, labelSymbols, renameLabelEdits, foldingRanges, signatureAt,
     formatLines, trimTrailingBlankLines, FormatOptions,
-    parseFieldEffectCsv, checkFieldEffectCsv, fieldEffectHoverAt, fieldEffectCompletionAt, fieldEffectInsertText,
+    parseFieldEffectCsv, checkFieldEffectCsv, fieldEffectHoverAt, fieldEffectCompletionAt,
     fieldEffectTable, FieldEffect,
-    parseArgValueCsv, checkArgValueCsv, argValueHoverAt, argValueCompletionAt, argValueInsertText,
+    parseArgValueCsv, checkArgValueCsv, argValueHoverAt, argValueCompletionAt,
 } from '../core';
 
 const COMMANDS = new Set(["#org", "#static", "#text", "#endtext", "#braille", "#endbraille",
@@ -1825,16 +1825,14 @@ suite('フィールドエフェクトの表 (field_effects.csv)', () => {
         assert.match(hover(["SetAnimation 0 1", "PlayAnimation 0x2E"], 0, 13)!, /HeartIcon[\s\S]*---[\s\S]*XIcon/);
     });
 
-    test('補完: PlayAnimation の最初の引数の所だけ。書きかけの引数を置き換え、後ろが空なら名前のコメントを付ける', () => {
-        assert.deepStrictEqual(fieldEffectCompletionAt(["PlayAnimation "], 0, 14, find), { start: 14, end: 14, rest: "" });
+    test('補完: PlayAnimation の最初の引数の所だけ。書きかけの引数を置き換える', () => {
+        assert.deepStrictEqual(fieldEffectCompletionAt(["PlayAnimation "], 0, 14, find), { start: 14, end: 14 });
         assert.deepStrictEqual(fieldEffectCompletionAt(["playanimation 0x1F // a"], 0, 17, find),
-            { start: 14, end: 18, rest: " // a" });
+            { start: 14, end: 18 });
         assert.strictEqual(fieldEffectCompletionAt(["PlayAnimation"], 0, 13, find), null);
         assert.strictEqual(fieldEffectCompletionAt(["PlayAnimation 0x19 "], 0, 19, find), null);
         assert.strictEqual(fieldEffectCompletionAt(["SetAnimation "], 0, 13, find), null);
         assert.strictEqual(fieldEffectCompletionAt(["PlayAnimation // "], 0, 17, find), null);
-        assert.strictEqual(fieldEffectInsertText(effects[1], ""), "0x19 // PokecenterHeal");
-        assert.strictEqual(fieldEffectInsertText(effects[1], " // a"), "0x19");
     });
 
     test('一覧: Markdown の表 (| は逃がし、改行は <br>)', () => {
@@ -1891,14 +1889,11 @@ suite('命令の引数の値の表 (arg_values.csv)', () => {
         assert.strictEqual(argValueHoverAt(["Wait 5"], 0, 5, find, values), null);
     });
 
-    test('補完: 表に値のある引数の所だけ。値と、ゲームの印を除いた detail のコメントを入れる', () => {
+    test('補完: 表に値のある引数の所だけ。書きかけの引数を置き換える', () => {
         const place = argValueCompletionAt(["Trainer "], 0, 8, find, values)!;
-        assert.deepStrictEqual([place.start, place.end, place.rest, place.values.length], [8, 8, "", 4]);
+        assert.deepStrictEqual([place.start, place.end, place.values.length], [8, 8, 4]);
         assert.strictEqual(argValueCompletionAt(["Trainer 0x05 "], 0, 13, find, values), null);
         assert.strictEqual(argValueCompletionAt(["Wait "], 0, 5, find, values), null);
-        assert.strictEqual(argValueInsertText(values[1], ""), "0x05 // 通常トレーナー再戦シングル");
-        assert.strictEqual(argValueInsertText(values[2], ""), "0x09 // イベント戦");
-        assert.strictEqual(argValueInsertText(values[1], " 1 0"), "0x05");
     });
 
     test('シグネチャヘルプ: 書いた値に書き方があれば、その書き方で今の引数を示す', () => {

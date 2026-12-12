@@ -3086,11 +3086,10 @@ export function fieldEffectHoverAt(lines: string[], line: number, character: num
     return null;
 }
 
-/** フィールドエフェクトの番号を補完する場所。range は置き換える範囲 (書きかけの引数)、rest はカーソルより後ろの文字 */
+/** フィールドエフェクトの番号を補完する場所。start・end は置き換える範囲 (書きかけの引数) */
 export interface FieldEffectCompletionPlace {
     start: number;
     end: number;
-    rest: string;
 }
 
 /** カーソルが PlayAnimation の番号 (最初の引数) を書く所なら、その範囲。命令は命令番号で見分ける */
@@ -3100,22 +3099,8 @@ export function fieldEffectCompletionAt(lines: string[], line: number, character
     if (!place || place.index !== 0 || !isOpcode(place.def, PLAY_FIELD_EFFECT_OPCODE)) {
         return null;
     }
-    const after = lines[line].slice(character);
-    const tail = after.match(/^\S*/)![0];
-    return {
-        start: place.token ? place.token.start : character,
-        end: character + tail.length,
-        rest: after.slice(tail.length),
-    };
-}
-
-/**
- * 補完で入れる文字: 番号と、後ろに名前のコメント (0x19 // PokecenterHeal)。
- * カーソルの後ろに何か書いてあれば (ほかの引数・コメント)、番号だけ
- */
-export function fieldEffectInsertText(effect: FieldEffect, rest: string): string {
-    const number = fieldEffectNumber(effect);
-    return rest.trim() === "" ? `${number} // ${effect.name}` : number;
+    const tail = lines[line].slice(character).match(/^\S*/)![0];
+    return { start: place.token ? place.token.start : character, end: character + tail.length };
 }
 
 /** 一覧のタブに出す Markdown の表 (番号・名前・説明・SetAnimation の引数) */
@@ -3261,7 +3246,7 @@ export function argValueHoverAt(lines: string[], line: number, character: number
     return found.length > 0 ? found.map(argValueMarkdown).join("\n\n---\n\n") : null;
 }
 
-/** 引数の値を補完する場所と、出す行 (start・end は置き換える範囲、rest はカーソルより後ろの文字) */
+/** 引数の値を補完する場所と、出す行 (start・end は置き換える範囲) */
 export interface ArgValueCompletionPlace extends FieldEffectCompletionPlace {
     values: ArgValue[];
 }
@@ -3277,21 +3262,8 @@ export function argValueCompletionAt(lines: string[], line: number, character: n
     if (found.length === 0) {
         return null;
     }
-    const after = lines[line].slice(character);
-    const tail = after.match(/^\S*/)![0];
-    return {
-        start: place.token ? place.token.start : character,
-        end: character + tail.length,
-        rest: after.slice(tail.length),
-        values: found,
-    };
-}
-
-/** 補完で入れる文字: 値と、後ろに detail のコメント (ゲームの印は除く)。カーソルの後ろに何か書いてあれば値だけ */
-export function argValueInsertText(value: ArgValue, rest: string): string {
-    const number = argValueNumber(value.value);
-    const comment = value.detail.replace(/^(\[[^\]]*\])+/, "").trim();
-    return rest.trim() === "" && comment !== "" ? `${number} // ${comment}` : number;
+    const tail = lines[line].slice(character).match(/^\S*/)![0];
+    return { start: place.token ? place.token.start : character, end: character + tail.length, values: found };
 }
 
 /**

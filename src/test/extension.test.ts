@@ -261,13 +261,13 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         assert.match(await waitFor(() => hoverText(2, 15), t => t !== ""), /\*\*0x2E HeartIcon\*\*[\s\S]*\*\*0x2E XIcon\*\*/);
         assert.match(await hoverText(1, 13), /\*\*0x2E HeartIcon\*\* \(3 行目\)\\\n0: オブジェクトの番号/);
 
-        // 番号の所では番号だけを出し、選ぶと番号と名前のコメントを入れる
+        // 番号の所では番号だけを出し、選ぶと番号を入れる
         const items = (await vscode.commands.executeCommand<vscode.CompletionList>(
             "vscode.executeCompletionItemProvider", uri, new vscode.Position(3, 14), " ")).items;
         assert.deepStrictEqual(items.map(item => item.label),
             [{ label: "0x00", description: "ExclamationMarkIcon" }, { label: "0x19", description: "PokecenterHeal" },
                 { label: "0x2E", description: "HeartIcon" }, { label: "0x2E", description: "XIcon" }]);
-        assert.strictEqual(items[1].insertText, "0x19 // PokecenterHeal");
+        assert.strictEqual(items[1].insertText, "0x19");
         assert.strictEqual(items[1].detail, "ポケモンセンターの回復");
         // ほかの所で空白を打っても出さない (VS Code が出す文書の中の単語は除く)
         const other = (await vscode.commands.executeCommand<vscode.CompletionList>(
@@ -293,12 +293,12 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         assert.match(await waitFor(() => hoverText(1, 9), t => t !== ""),
             /\*\*Trainer\*\* 05 \[TT TT\][\s\S]*通常トレーナー再戦シングル[\s\S]*再戦/);
 
-        // 戦闘タイプの所では値だけを出し、選ぶと値と説明のコメントを入れる
+        // 戦闘タイプの所では値だけを出し、選ぶと値を入れる
         const items = (await vscode.commands.executeCommand<vscode.CompletionList>(
             "vscode.executeCompletionItemProvider", uri, new vscode.Position(2, 8), " ")).items;
         assert.deepStrictEqual(items.map(item => item.label),
             [{ label: "0x00", description: "通常トレーナーシングル" }, { label: "0x05", description: "通常トレーナー再戦シングル" }]);
-        assert.strictEqual(items[1].insertText, "0x05 // 通常トレーナー再戦シングル");
+        assert.strictEqual(items[1].insertText, "0x05");
 
         // 戦闘タイプを書いた後は、そのタイプの書き方で今の引数を示す
         const help = await vscode.commands.executeCommand<vscode.SignatureHelp>(
