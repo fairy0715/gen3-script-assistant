@@ -14,6 +14,7 @@ import {
     formatLines, trimTrailingBlankLines, FormatOptions,
     parseFieldEffectCsv, checkFieldEffectCsv, fieldEffectHoverAt, fieldEffectCompletionAt, fieldEffectInsertText,
     fieldEffectTable, FieldEffect,
+    parseArgValueCsv, checkArgValueCsv, argValueHoverAt, argValueCompletionAt, argValueInsertText,
 } from '../core';
 
 const COMMANDS = new Set(["#org", "#static", "#text", "#endtext", "#braille", "#endbraille",
@@ -1842,5 +1843,73 @@ suite('フィールドエフェクトの表 (field_effects.csv)', () => {
             table);
         assert.ok(table.includes("| 0x2E | XIcon | [FRLG]×のアイコン<br>補足<br>2行目 | 0: オブジェクトの番号 |"), table);
         assert.ok(table.includes("| 0x01 | A\\|B | x |  |"), table);
+    });
+});
+
+suite('命令の引数の値の表 (arg_values.csv)', () => {
+    const CSV = [
+        "command,arg,value,detail,usage,hover",
+        "#コメント",
+        "Trainer,1,00,通常トレーナーシングル,Trainer 00 [TT TT] [00 00] [@1 @1 @1 @1] [@2 @2 @2 @2],撃破済みならスキップ",
+        "Trainer,1,05,通常トレーナー再戦シングル,Trainer 05 [TT TT] [00 00] [@1 @1 @1 @1] [@2 @2 @2 @2],\"再戦\\n2行目\"",
+        "Trainer,1,09,[FRLG]イベント戦,Trainer 09 [TT TT] [00 00] [@1 @1 @1 @1] [@2 @2 @2 @2],",
+        "Trainer,1,09,[Em]バトルピラミッド,,",
+        "",
+    ].join("\r\n");
+    const values = parseArgValueCsv(CSV)!;
+    const DEFS: CommandDef[] = [
+        { name: "Trainer", opcode: "5C", args: "122A(A)(A)(A)", hover: "**Trainer** [n1] [n2 n2] [n3 n3] …" },
+        { name: "Wait", opcode: "28", args: "2" },
+    ];
+    const find = (name: string) => DEFS.find(d => d.name.toLowerCase() === name.toLowerCase())
+        ?? (name.toLowerCase() === "trainerbattle" ? DEFS[0] : undefined);
+
+    test('表を読む (arg は 1 から、value は16進)', () => {
+        assert.deepStrictEqual(values.map(v => [v.command, v.arg, v.value, v.detail]), [
+            ["Trainer", 1, 0, "通常トレーナーシングル"], ["Trainer", 1, 5, "通常トレーナー再戦シングル"],
+            ["Trainer", 1, 9, "[FRLG]イベント戦"], ["Trainer", 1, 9, "[Em]バトルピラミッド"]]);
+        assert.deepStrictEqual(checkArgValueCsv(CSV, new Set(["trainer"])), []);
+    });
+
+    test('書き誤り: 見出しはエラー、arg・value 列と commands.csv にない命令は警告', () => {
+        assert.strictEqual(parseArgValueCsv("arg,value\r\nA,00"), null);
+        assert.deepStrictEqual(checkArgValueCsv("arg,value\r\n1,00").map(p => [p.line, p.severity]), [[1, "error"]]);
+        const bad = "command,arg,value\r\nTrainer,0,00\r\nTrainer,1,0G\r\nFoo,1,00\r\nTrainer,2,01";
+        assert.deepStrictEqual(checkArgValueCsv(bad, new Set(["trainer"])).map(p => [p.line, p.severity]),
+            [[2, "warning"], [3, "warning"], [4, "warning"]]);
+        assert.deepStrictEqual(parseArgValueCsv(bad)!.map(v => [v.command, v.arg]), [["Foo", 1], ["Trainer", 2]]);
+    });
+
+    test('ホバー: 値の書き方・detail・hover。ゲームで分かれる値はすべての行。別名でも出す', () => {
+        assert.strictEqual(argValueHoverAt(["Trainer 0x05 1 0 @a @b"], 0, 9, find, values),
+            "**Trainer** 05 [TT TT] [00 00] [@1 @1 @1 @1] [@2 @2 @2 @2]\n\n通常トレーナー再戦シングル\n\n再戦\\\n2行目");
+        assert.match(argValueHoverAt(["trainerbattle 9 1 0 @a @b"], 0, 14, find, values)!,
+            /\[FRLG\]イベント戦\n\n---\n\n\*\*Trainer\*\* 0x09\n\n\[Em\]バトルピラミッド/);
+        // 表にない値・ほかの引数・ほかの命令では出さない
+        assert.strictEqual(argValueHoverAt(["Trainer 0x01 1 0 @a @b"], 0, 9, find, values), null);
+        assert.strictEqual(argValueHoverAt(["Trainer 0x05 5 0 @a @b"], 0, 13, find, values), null);
+        assert.strictEqual(argValueHoverAt(["Wait 5"], 0, 5, find, values), null);
+    });
+
+    test('補完: 表に値のある引数の所だけ。値と、ゲームの印を除いた detail のコメントを入れる', () => {
+        const place = argValueCompletionAt(["Trainer "], 0, 8, find, values)!;
+        assert.deepStrictEqual([place.start, place.end, place.rest, place.values.length], [8, 8, "", 4]);
+        assert.strictEqual(argValueCompletionAt(["Trainer 0x05 "], 0, 13, find, values), null);
+        assert.strictEqual(argValueCompletionAt(["Wait "], 0, 5, find, values), null);
+        assert.strictEqual(argValueInsertText(values[1], ""), "0x05 // 通常トレーナー再戦シングル");
+        assert.strictEqual(argValueInsertText(values[2], ""), "0x09 // イベント戦");
+        assert.strictEqual(argValueInsertText(values[1], " 1 0"), "0x05");
+    });
+
+    test('シグネチャヘルプ: 書いた値に書き方があれば、その書き方で今の引数を示す', () => {
+        const help = signatureAt(["Trainer 5 1 0 "], 0, 14, find, values)!;
+        assert.strictEqual(help.label, "Trainer 05 [TT TT] [00 00] [@1 @1 @1 @1] [@2 @2 @2 @2]");
+        assert.deepStrictEqual(help.parameters.map(p => help.label.slice(p.start, p.end)),
+            ["05", "[TT TT]", "[00 00]", "[@1 @1 @1 @1]", "[@2 @2 @2 @2]"]);
+        assert.strictEqual(help.activeParameter, 3);
+        assert.strictEqual(help.documentation, "通常トレーナー再戦シングル\n\n再戦\\\n2行目");
+        // 値を書いている途中・書き方のない値・表にない値は、命令の書き方のまま
+        assert.strictEqual(signatureAt(["Trainer 5"], 0, 9, find, values)!.label, "Trainer [n1] [n2 n2] [n3 n3] …");
+        assert.strictEqual(signatureAt(["Trainer 1 "], 0, 10, find, values)!.label, "Trainer [n1] [n2 n2] [n3 n3] …");
     });
 });

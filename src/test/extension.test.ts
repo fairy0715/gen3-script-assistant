@@ -100,7 +100,7 @@ async function closeEditor() {
     await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
 }
 
-const ALL_COMMANDS =["#EndText", "#Org", "#RamScript", "#Raw", "#Static", "#Text", "End", "Goto", "PlayAnimation", "SetAnimation", "Wait"];
+const ALL_COMMANDS =["#EndText", "#Org", "#RamScript", "#Raw", "#Static", "#Text", "End", "Goto", "PlayAnimation", "SetAnimation", "Trainer", "Wait"];
 
 suite('拡張機能 (テスト用の VS Code で動かす)', () => {
     let sample: vscode.TextDocument;
@@ -282,6 +282,30 @@ suite('拡張機能 (テスト用の VS Code で動かす)', () => {
         await vscode.commands.executeCommand("gen3script.openFieldEffectList");
         await vscode.commands.executeCommand("workbench.action.closeAllEditors");
         await vscode.window.showTextDocument(sample);
+    });
+
+    test('引数の値の表 (arg_values.csv): Trainer の戦闘タイプの補完・ホバー・シグネチャヘルプ', async () => {
+        const editor = await openUntitled("#Static 0x08000000\nTrainer 0x05 1 0 \nTrainer ");
+        const uri = editor.document.uri;
+        const hoverText = async (line: number, character: number) => (await vscode.commands.executeCommand<vscode.Hover[]>(
+            "vscode.executeHoverProvider", uri, new vscode.Position(line, character)))
+            .flatMap(h => h.contents).map(c => typeof c === "string" ? c : c.value).join("\n");
+        assert.match(await waitFor(() => hoverText(1, 9), t => t !== ""),
+            /\*\*Trainer\*\* 05 \[TT TT\][\s\S]*通常トレーナー再戦シングル[\s\S]*再戦/);
+
+        // 戦闘タイプの所では値だけを出し、選ぶと値と説明のコメントを入れる
+        const items = (await vscode.commands.executeCommand<vscode.CompletionList>(
+            "vscode.executeCompletionItemProvider", uri, new vscode.Position(2, 8), " ")).items;
+        assert.deepStrictEqual(items.map(item => item.label),
+            [{ label: "0x00", description: "通常トレーナーシングル" }, { label: "0x05", description: "通常トレーナー再戦シングル" }]);
+        assert.strictEqual(items[1].insertText, "0x05 // 通常トレーナー再戦シングル");
+
+        // 戦闘タイプを書いた後は、そのタイプの書き方で今の引数を示す
+        const help = await vscode.commands.executeCommand<vscode.SignatureHelp>(
+            "vscode.executeSignatureHelpProvider", uri, new vscode.Position(1, 17), " ");
+        assert.strictEqual(help.signatures[0].label, "Trainer 05 [TT TT] [00 00] [@1 @1 @1 @1] [@2 @2 @2 @2]");
+        assert.strictEqual(help.activeParameter, 3);
+        await closeEditor();
     });
 
     test('#Text / #Braille の中は、同じフォルダの文字表・点字表の detail のある文字を補完する', async () => {

@@ -15,7 +15,7 @@ export function registerSignatureHelpProvider(context: vscode.ExtensionContext, 
         vscode.languages.registerSignatureHelpProvider("gen3script", {
             provideSignatureHelp(document, position) {
                 const lines = documentLines(document).slice(0, position.line + 1);
-                const info = signatureAt(lines, position.line, position.character, name => store.find(name));
+                const info = signatureAt(lines, position.line, position.character, name => store.find(name), store.argValues);
                 if (!info) {
                     return undefined;
                 }

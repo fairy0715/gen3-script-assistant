@@ -4,7 +4,7 @@
 import * as vscode from 'vscode';
 import {
     CommandDef, completionCommands, completionPlace, fieldEffectCompletionAt, fieldEffectInsertText, fieldEffectMarkdown,
-    fieldEffectNumber,
+    fieldEffectNumber, argValueCompletionAt, argValueInsertText, argValueMarkdown, argValueNumber,
 } from './core';
 import { CommandStore } from './commandStore';
 import { documentLines } from './documentLines';
@@ -17,7 +17,9 @@ import { documentLines } from './documentLines';
 // 命令の行では、設定で選んだ別名の表の別名も出す。選ぶと commands.csv の命令名を入れる (スクリプトには別名を残さない)
 // 中身に合った名前 (aliases_fix.csv) は設定 gen3script.fixNames で、出さない・選ぶと今の名前を入れる・その名前を入れる、を選ぶ
 // PlayAnimation の番号の所では、フィールドエフェクトの番号だけを出す (名前でも絞り込める)。
-// 選ぶと番号と名前のコメントを入れる (0x19 // PokecenterHeal)。空白を打ったときは、この所でだけ出す
+// 選ぶと番号と名前のコメントを入れる (0x19 // PokecenterHeal)。
+// 引数の値の表 (arg_values.csv) に値のある引数 (Trainer の戦闘タイプなど) でも、その値だけを出し、選ぶと値と説明のコメントを入れる。
+// 空白を打ったときは、この2つの所でだけ出す
 export function registerCompletionProvider(context: vscode.ExtensionContext, store: CommandStore) {
     context.subscriptions.push(
         vscode.languages.registerCompletionItemProvider(
@@ -38,6 +40,22 @@ export function registerCompletionProvider(context: vscode.ExtensionContext, sto
                             item.range = range;
                             item.detail = effect.detail;
                             item.documentation = new vscode.MarkdownString(fieldEffectMarkdown(effect));
+                            return item;
+                        });
+                    }
+                    const valuePlace = argValueCompletionAt(lines, position.line, position.character,
+                        name => store.findAny(name), store.argValues);
+                    if (valuePlace) {
+                        const range = new vscode.Range(position.line, valuePlace.start, position.line, valuePlace.end);
+                        return valuePlace.values.map((value, i) => {
+                            const number = argValueNumber(value.value);
+                            const item = new vscode.CompletionItem(
+                                { label: number, description: value.detail }, vscode.CompletionItemKind.EnumMember);
+                            item.filterText = `${number} ${value.detail}`;
+                            item.sortText = String(i).padStart(4, "0");
+                            item.insertText = argValueInsertText(value, valuePlace.rest);
+                            item.range = range;
+                            item.documentation = new vscode.MarkdownString(argValueMarkdown(value));
                             return item;
                         });
                     }
@@ -113,7 +131,7 @@ export function registerCompletionProvider(context: vscode.ExtensionContext, sto
                     return items;
                 }
             },
-            "#", "'", "[", "\\", " " // ここの文字を入力した際にも補完を起動する (空白は PlayAnimation の番号だけ)
+            "#", "'", "[", "\\", " " // ここの文字を入力した際にも補完を起動する (空白は PlayAnimation の番号と引数の値の表の所だけ)
         )
     );
 }

@@ -1,0 +1,4 @@
+command,arg,value,detail,usage,hover
+#結合テスト用の引数の値の表
+Trainer,1,00,通常トレーナーシングル,Trainer 00 [TT TT] [00 00] [@1 @1 @1 @1] [@2 @2 @2 @2],撃破済みならスキップ
+Trainer,1,05,通常トレーナー再戦シングル,Trainer 05 [TT TT] [00 00] [@1 @1 @1 @1] [@2 @2 @2 @2],再戦

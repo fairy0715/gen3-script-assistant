@@ -1664,9 +1664,10 @@ export interface SignatureInfo {
  *   今書いている引数を強調する (省略できる引数はどの命令も最後なので、n 番目の引数は n 番目の [..])。
  *   数が違えば書き方だけを出す。hover の1行目に [..] がなければ、args 列から [1] [A] (A) のように作る
  * - 引数のない命令、commands.csv にない命令、ブロックの中、コメントの中では出さない
+ * - values (引数の値の表) に、書いた引数の値の書き方 (usage) があれば、その書き方を出す (Trainer 05 … など)
  */
 export function signatureAt(lines: string[], line: number, character: number,
-    find: (name: string) => CommandDef | undefined): SignatureInfo | null {
+    find: (name: string) => CommandDef | undefined, values: readonly ArgValue[] = []): SignatureInfo | null {
     const info = parseLines(lines.slice(0, line + 1))[line];
     if (info?.kind !== "code") {
         return null;
@@ -1694,6 +1695,10 @@ export function signatureAt(lines: string[], line: number, character: number,
 
     const typeText = (t: { type: string; optional: boolean }) =>
         ARG_TYPE_TEXTS[t.type] + (t.optional ? "。省略できる" : "");
+    const byValue = argValueSignature(def, written, index, types, typeText, values, find);
+    if (byValue) {
+        return byValue;
+    }
     const hover = def.hover ?? "";
     const newline = hover.indexOf("\\n");
     const first = (newline === -1 ? hover : hover.slice(0, newline)).replace(/\*\*/g, "").trim();
@@ -3124,4 +3129,191 @@ export function fieldEffectTable(effects: readonly FieldEffect[]): string {
     });
     return ["# フィールドエフェクト", "", "| 番号 | 名前 | 説明 | SetAnimation の引数 |", "| --- | --- | --- | --- |",
         ...rows, ""].join("\n");
+}
+
+// ===============================
+// 命令の引数の値の表 (arg_values.csv。拡張機能だけが読む)
+// ===============================
+
+/** 引数の値の表の決まった形の見出しの行と、なければいけない列 */
+const ARG_VALUE_HEADER = "command,arg,value,detail,usage,hover";
+const ARG_VALUE_COLUMNS = ["command", "arg", "value"];
+
+/** 引数の値の表の1行。arg は何番目の引数か (1 から)、usage はその値のときの書き方 (空なら作らない) */
+export interface ArgValue {
+    command: string;
+    arg: number;
+    value: number;
+    detail: string;
+    usage: string;
+    hover: string;
+}
+
+/** arg 列 (1 から) の値。読めなければ null */
+function parseArgIndex(text: string): number | null {
+    return /^[1-9][0-9]?$/.test(text.trim()) ? Number(text.trim()) : null;
+}
+
+/**
+ * 引数の値の表の中身を読む。arg・value 列が読めない行は飛ばす (checkArgValueCsv が知らせる)。
+ * 引用符が閉じないまま終わる行 (値の中の改行) があるか、見出しの行が決まった形でなければ null
+ */
+export function parseArgValueCsv(text: string): ArgValue[] | null {
+    const table = parseCsvWithHeader(text, true, "command");
+    if (table === null || checkQuotes(text).length > 0 || checkHeader(table, ARG_VALUE_COLUMNS, ARG_VALUE_HEADER)) {
+        return null;
+    }
+    const values: ArgValue[] = [];
+    for (const row of table.rows) {
+        const arg = parseArgIndex(row.arg ?? "");
+        const value = parseFieldEffectValue(row.value ?? "");
+        if (arg !== null && value !== null) {
+            values.push({
+                command: row.command.trim(), arg, value,
+                detail: row.detail ?? "", usage: (row.usage ?? "").trim(), hover: row.hover ?? "",
+            });
+        }
+    }
+    return values;
+}
+
+/**
+ * 引数の値の表の書き誤り。
+ * - error:   引用符が閉じないまま終わる行 (値の中の改行)・見出しの行が決まった形でない (表を使わない。ほかは調べない)
+ * - warning: arg 列が 1 からの番号でない・value 列が16進でない (その行を使わない)、command の命令が commands.csv にない
+ *            (commandNames を渡したときだけ。命令名は小文字)
+ */
+export function checkArgValueCsv(text: string, commandNames?: ReadonlySet<string>): CsvProblem[] {
+    const quoteProblems = checkQuotes(text);
+    if (quoteProblems.length > 0) {
+        return quoteProblems;
+    }
+    const table = parseCsvWithHeader(text, true, "command");
+    const headerProblem = checkHeader(table, ARG_VALUE_COLUMNS, ARG_VALUE_HEADER);
+    if (headerProblem || table === null) {
+        return headerProblem ? [headerProblem] : [];
+    }
+    const problems: CsvProblem[] = [];
+    table.rows.forEach((row, i) => {
+        const line = table.lineNumbers[i];
+        if (parseArgIndex(row.arg ?? "") === null) {
+            problems.push({ line, severity: "warning", message: `arg 列が 1 からの引数の番号ではありません: ${row.arg ?? ""}` });
+        }
+        if (parseFieldEffectValue(row.value ?? "") === null) {
+            problems.push({ line, severity: "warning", message: `value 列が16進の値ではありません: ${row.value ?? ""}` });
+        }
+        if (commandNames && commandNames.size > 0 && !commandNames.has(row.command.trim().toLowerCase())) {
+            problems.push({ line, severity: "warning", message: `command 列の命令が commands.csv にありません: ${row.command}` });
+        }
+    });
+    return problems;
+}
+
+/** 値の書き方 (0x05。2桁にそろえる) */
+export function argValueNumber(value: number): string {
+    return `0x${value.toString(16).toUpperCase().padStart(2, "0")}`;
+}
+
+/** 同じ命令か (命令番号で比べる。別名・中身に合った名前でも同じ命令になる) */
+function sameCommand(a: CommandDef | undefined, b: CommandDef): boolean {
+    const opcode = (b.opcode ?? "").trim().toUpperCase();
+    return !!a && opcode !== "" && (a.opcode ?? "").trim().toUpperCase() === opcode;
+}
+
+/** def の index 番目 (0 から) の引数の値の表の行 */
+function argValuesFor(def: CommandDef, index: number, values: readonly ArgValue[],
+    find: (name: string) => CommandDef | undefined): ArgValue[] {
+    return values.filter(v => v.arg - 1 === index && sameCommand(find(v.command), def));
+}
+
+/** usage の1つ目の語 (命令名) を太字にする */
+function boldUsage(usage: string): string {
+    return usage.replace(/^(\S+)/, "**$1**");
+}
+
+/** 引数の値のホバー (書き方、detail、hover) */
+export function argValueMarkdown(value: ArgValue): string {
+    const parts = [value.usage ? boldUsage(value.usage) : `**${value.command}** ${argValueNumber(value.value)}`];
+    if (value.detail) {
+        parts.push(value.detail);
+    }
+    if (value.hover) {
+        parts.push(hoverToMarkdown(value.hover));
+    }
+    return parts.join("\n\n");
+}
+
+/**
+ * 引数の値のホバー (Markdown)。カーソルの下の引数の値が表にあれば、その行 (ゲームによって分かれる値は、
+ * すべての行を --- で区切る)。出すものがなければ null
+ */
+export function argValueHoverAt(lines: string[], line: number, character: number,
+    find: (name: string) => CommandDef | undefined, values: readonly ArgValue[]): string | null {
+    const place = argUnderCursor(lines, line, character, find);
+    if (!place || !place.token) {
+        return null;
+    }
+    const value = argValue(place.token);
+    if (value === null) {
+        return null;
+    }
+    const found = argValuesFor(place.def, place.index, values, find).filter(v => v.value === value);
+    return found.length > 0 ? found.map(argValueMarkdown).join("\n\n---\n\n") : null;
+}
+
+/** 引数の値を補完する場所と、出す行 (start・end は置き換える範囲、rest はカーソルより後ろの文字) */
+export interface ArgValueCompletionPlace extends FieldEffectCompletionPlace {
+    values: ArgValue[];
+}
+
+/** カーソルが、表に値のある引数を書く所なら、その範囲と行 */
+export function argValueCompletionAt(lines: string[], line: number, character: number,
+    find: (name: string) => CommandDef | undefined, values: readonly ArgValue[]): ArgValueCompletionPlace | null {
+    const place = argBeforeCursor(lines, line, character, find);
+    if (!place) {
+        return null;
+    }
+    const found = argValuesFor(place.def, place.index, values, find);
+    if (found.length === 0) {
+        return null;
+    }
+    const after = lines[line].slice(character);
+    const tail = after.match(/^\S*/)![0];
+    return {
+        start: place.token ? place.token.start : character,
+        end: character + tail.length,
+        rest: after.slice(tail.length),
+        values: found,
+    };
+}
+
+/** 補完で入れる文字: 値と、後ろに detail のコメント (ゲームの印は除く)。カーソルの後ろに何か書いてあれば値だけ */
+export function argValueInsertText(value: ArgValue, rest: string): string {
+    const number = argValueNumber(value.value);
+    const comment = value.detail.replace(/^(\[[^\]]*\])+/, "").trim();
+    return rest.trim() === "" && comment !== "" ? `${number} // ${comment}` : number;
+}
+
+/**
+ * 書いた引数の値に書き方 (usage) があれば、その書き方のシグネチャヘルプ。
+ * 書き方の命令名の後ろは、[..]・(..)・空白で区切った語を、1つずつ引数とする (Trainer 05 [TT TT] … の 05 も引数)
+ */
+function argValueSignature(def: CommandDef, written: Token[], index: number, types: { type: string; optional: boolean }[],
+    typeText: (t: { type: string; optional: boolean }) => string, values: readonly ArgValue[],
+    find: (name: string) => CommandDef | undefined): SignatureInfo | null {
+    for (let a = 0; a < Math.min(index, written.length); a++) {
+        const value = argValue(written[a]);
+        const found = argValuesFor(def, a, values, find).find(v => v.value === value && v.usage !== "");
+        if (!found) {
+            continue;
+        }
+        const first = found.usage.match(/^\S+/)![0];
+        const parameters = [...found.usage.slice(first.length).matchAll(/\[[^\]]*\]|\([^)]*\)|\S+/g)].map((m, i) => ({
+            start: first.length + m.index!, end: first.length + m.index! + m[0].length,
+            documentation: i < types.length ? typeText(types[i]) : "",
+        }));
+        const documentation = [found.detail, found.hover ? hoverToMarkdown(found.hover) : ""].filter(t => t !== "").join("\n\n");
+        return { label: found.usage, documentation, parameters, activeParameter: index < parameters.length ? index : -1 };
+    }
+    return null;
 }

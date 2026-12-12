@@ -7,7 +7,7 @@ import * as fs from 'fs';
 import {
     parseCommandsCsv, parseCharTableCsv, checkCommandsCsv, checkCharTableCsv, formatCsvProblem, parseAliasCsv, commandsByName,
     aliasCommands, aliasTableNames, CommandDef, CharTables, CsvProblem, CommandAlias, EMPTY_TABLES, FIX_ALIAS_TABLE,
-    parseFieldEffectCsv, checkFieldEffectCsv, FieldEffect,
+    parseFieldEffectCsv, checkFieldEffectCsv, FieldEffect, parseArgValueCsv, checkArgValueCsv, ArgValue,
 } from './core';
 
 /** commands.csv と同じフォルダにある文字表・点字表のファイル名 */
@@ -18,6 +18,9 @@ const TABLE_FILES: Record<keyof CharTables, string> = {
 
 /** commands.csv と同じフォルダにあるフィールドエフェクトの表 (PlayAnimation の番号の補完・ホバーと一覧に使う) */
 const FIELD_EFFECT_FILE = "field_effects.csv";
+
+/** commands.csv と同じフォルダにある命令の引数の値の表 (Trainer の戦闘タイプなど。補完・ホバー・シグネチャヘルプに使う) */
+const ARG_VALUE_FILE = "arg_values.csv";
 
 /** 別名の表のファイル名 (設定 gen3script.aliases の名前から作る。commands.csv と同じフォルダ) */
 function aliasFileName(name: string): string {
@@ -41,6 +44,7 @@ function aliasSetting(): string[] {
  * - 中身に合った名前の表 (aliases_fix.csv) は、コンパイラも読むので設定によらず読み、今の名前と同じように扱う
  *   (find・names・allCommands に入る。補完に出すかは completion.ts が設定 gen3script.fixNames で決める)
  * - フィールドエフェクトの表 (field_effects.csv) があれば読む (PlayAnimation の番号の補完・ホバーと一覧に使う)
+ * - 命令の引数の値の表 (arg_values.csv) があれば読む (引数の値の補完・ホバー・シグネチャヘルプに使う)
  */
 export class CommandStore implements vscode.Disposable {
     private list: CommandDef[] = [];
@@ -52,6 +56,7 @@ export class CommandStore implements vscode.Disposable {
     private fixList: CommandAlias[] = [];                // 中身に合った名前 (aliases_fix.csv)
     private allList: CommandDef[] = [];                  // commands.csv の命令と、中身に合った名前の命令
     private effectList: FieldEffect[] = [];              // フィールドエフェクトの表 (field_effects.csv)
+    private argValueList: ArgValue[] = [];               // 命令の引数の値の表 (arg_values.csv)
     private readonly changeEmitter = new vscode.EventEmitter<void>();
     private readonly csvDiagnostics = vscode.languages.createDiagnosticCollection("gen3script-csv");
     /** 命令の一覧を読み込み直したとき */
@@ -86,6 +91,11 @@ export class CommandStore implements vscode.Disposable {
     /** フィールドエフェクトの表 (field_effects.csv。ないときは空) */
     get fieldEffects(): readonly FieldEffect[] {
         return this.effectList;
+    }
+
+    /** 命令の引数の値の表 (arg_values.csv。ないときは空) */
+    get argValues(): readonly ArgValue[] {
+        return this.argValueList;
     }
 
     /** 命令名 (大文字・小文字を区別しない) か別名で命令を引く */
@@ -153,6 +163,7 @@ export class CommandStore implements vscode.Disposable {
         };
         if (!csvPath) {
             this.effectList = [];
+            this.argValueList = [];
             this.set([], EMPTY_TABLES, [], []);
             void vscode.window.showWarningMessage(
                 "Gen3 Script: gen3-script-compiler のフォルダを設定してください", openSettings).then(offerSettings);
@@ -164,6 +175,7 @@ export class CommandStore implements vscode.Disposable {
             text = await fs.promises.readFile(csvPath, "utf8");
         } catch (e) {
             this.effectList = [];
+            this.argValueList = [];
             this.set([], EMPTY_TABLES, [], []);
             this.log.error(`commands.csv を読み込めません: ${csvPath}: ${e}`);
             void vscode.window.showErrorMessage(
@@ -175,6 +187,8 @@ export class CommandStore implements vscode.Disposable {
         const tables = await this.loadTables(path.dirname(csvPath));
         const { fixNames, aliases } = await this.loadAliases(path.dirname(csvPath), commands);
         this.effectList = await this.loadFieldEffects(path.dirname(csvPath));
+        this.argValueList = await this.loadArgValues(path.dirname(csvPath),
+            new Set([...commands, ...aliasCommands(fixNames)].map(c => c.name.toLowerCase())));
         this.set(commands, tables, fixNames, aliases);
 
         this.log.info(`commands.csv を読み込みました (${this.list.length} 件): ${csvPath}`);
@@ -352,6 +366,38 @@ export class CommandStore implements vscode.Disposable {
         return effects;
     }
 
+    /**
+     * folder の命令の引数の値の表を読む。ないときは空 (ログにだけ書く)。
+     * 表の書き誤りは「問題」パネルに出し、エラー (値の中の改行・見出しの行。表は使わない) は通知もする
+     */
+    private async loadArgValues(folder: string, commandNames: ReadonlySet<string>): Promise<ArgValue[]> {
+        const valuePath = path.join(folder, ARG_VALUE_FILE);
+        let text: string;
+        try {
+            text = await fs.promises.readFile(valuePath, "utf8");
+        } catch (e) {
+            this.log.info(`${ARG_VALUE_FILE} を読み込めません: ${valuePath}: ${e}`);
+            return [];
+        }
+        const problems = checkArgValueCsv(text, commandNames);
+        this.setCsvDiagnostics(valuePath, text, problems);
+        for (const p of problems) {
+            if (p.severity === "error") {
+                this.log.error(formatCsvProblem(p, ARG_VALUE_FILE));
+            } else {
+                this.log.warn(formatCsvProblem(p, ARG_VALUE_FILE));
+            }
+        }
+        const errors = problems.filter(p => p.severity === "error");
+        if (errors.length > 0) {
+            void vscode.window.showErrorMessage(`Gen3 Script: ${formatCsvProblem(errors[0], ARG_VALUE_FILE)}`);
+            return [];
+        }
+        const values = parseArgValueCsv(text) ?? [];
+        this.log.info(`${ARG_VALUE_FILE} を読み込みました (${values.length} 件): ${valuePath}`);
+        return values;
+    }
+
     private set(commands: CommandDef[], tables: CharTables, fixNames: CommandAlias[], aliases: CommandAlias[]) {
         this.list = commands;
         this.charTables = tables;
@@ -364,14 +410,14 @@ export class CommandStore implements vscode.Disposable {
         this.changeEmitter.fire();
     }
 
-    /** CSV (commands.csv・文字表・点字表・別名の表・フィールドエフェクトの表) が変わったら読み込み直す (保存の途中で何度も呼ばれるので少し待つ) */
+    /** CSV (commands.csv・文字表・点字表・別名の表・フィールドエフェクトの表・引数の値の表) が変わったら読み込み直す (保存の途中で何度も呼ばれるので少し待つ) */
     private watch(csvPath: string) {
         this.watcher?.dispose();
         this.watcher = null;
         if (!csvPath) {
             return;
         }
-        const files = [path.basename(csvPath), ...Object.values(TABLE_FILES), aliasFileName("*"), FIELD_EFFECT_FILE];
+        const files = [path.basename(csvPath), ...Object.values(TABLE_FILES), aliasFileName("*"), FIELD_EFFECT_FILE, ARG_VALUE_FILE];
         this.watcher = vscode.workspace.createFileSystemWatcher(
             new vscode.RelativePattern(vscode.Uri.file(path.dirname(csvPath)), `{${files.join(",")}}`));
         const schedule = () => {
