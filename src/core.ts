@@ -2893,7 +2893,7 @@ function parseFieldEffectValue(text: string): number | null {
     return /^[0-9A-Fa-f]{1,4}$/.test(text.trim()) ? parseInt(text.trim(), 16) : null;
 }
 
-/** args 列 (0=意味;1=意味。引数がなければ空) の値。読めなければ null。引数の番号は 0～7 (gFieldEffectArguments) */
+/** args 列 (0=意味;1=意味。引数がなければ空) の値。読めなければ null。引数の番号は 0～7 */
 function parseFieldEffectArgs(text: string): FieldEffectArg[] | null {
     if (text.trim() === "") {
         return [];
