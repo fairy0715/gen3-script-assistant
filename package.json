@@ -26,7 +26,7 @@
           "gen3script.compilerPath": {
             "type": "string",
             "default": "",
-            "description": "gen3-script-compiler のフォルダ (例: C:\\Users\\user\\gen3-script-compiler)",
+            "description": "gen3-script-compiler のフォルダ (例: C:\\Users\\user\\gen3-script-compiler)。compiler.py のファイルも指定できる。相対パスはワークスペースのフォルダが基準",
             "scope": "machine-overridable",
             "order": 0
           }
