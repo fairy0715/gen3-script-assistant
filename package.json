@@ -4,7 +4,7 @@
   "displayName": "Gen3 Script Assistant",
   "description": "Editing tools and syntax support for Gen3 Script.",
   "icon": "images/icon.png",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "license": "MIT",
   "repository": {
     "type": "git",

@@ -98,7 +98,7 @@ commands.csv・文字表・点字表・別名の表・フィールドエフェ�
 
 ## 要件
 
-VS Code 1.107 以降と [gen3-script-compiler](https://github.com/fairy0715/gen3-script-compiler) が必要です  
+VS Code 1.107 以降と [gen3-script-compiler](https://github.com/fairy0715/gen3-script-compiler) 1.0.0 以降が必要です  
 拡張機能は、gen3-script-compiler の `data` フォルダの命令・文字表・点字表の CSV を読みます
 
 ## 使い方
