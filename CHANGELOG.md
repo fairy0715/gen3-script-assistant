@@ -4,6 +4,7 @@
 
 ### 互換性のない変更 (設定・CSV の見直しが必要)
 
+- 拡張機能の発行者を `fairy` から `fairy0715` にした。拡張機能の ID が `fairy0715.gen3-script-assistant` に変わり、以前のバージョンとは別の拡張機能として入るので、以前のバージョンをアンインストールしてから入れる (設定はそのまま使える)
 - 設定 `gen3script.commandsCsvPath` (commands.csv のパス) をなくし、`gen3script.compilerPath` (gen3-script-compiler のフォルダ) にした。更新したら、新しい設定にコンパイラのフォルダ (例: `C:\Users\user\gen3-script-compiler`) を指定し直す。CSV はそのフォルダの `data` から読む
 - CSV の `hover` 列の改行は `\n` と書く (以前は `\\n`)。自分で編集した commands.csv などは、`\\n` を `\n` に書き換える (新しい gen3-script-compiler の CSV は書き換え済み)
 

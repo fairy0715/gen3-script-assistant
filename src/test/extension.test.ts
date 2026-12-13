@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
-const EXTENSION_ID = "fairy.gen3-script-assistant";
+const EXTENSION_ID = "fairy0715.gen3-script-assistant";
 const TOKEN_COMMAND = 0;
 const TOKEN_STRING = 1;
 
